@@ -18,6 +18,17 @@
     { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
     { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
   ],
+  "share_target": {
+    "action": "./compartilhar",
+    "method": "POST",
+    "enctype": "multipart/form-data",
+    "params": {
+      "title": "title",
+      "text": "text",
+      "url": "url",
+      "files": [{ "name": "arquivos", "accept": ["image/*", "application/pdf", "text/csv", ".csv", ".ofx", ".xlsx", ".xls", "text/plain"] }]
+    }
+  },
   "shortcuts": [
     { "name": "Nova despesa", "short_name": "Despesa", "url": "./?acao=despesa", "icons": [{ "src": "icon-192.png", "sizes": "192x192" }] },
     { "name": "Falar um gasto", "short_name": "Falar", "url": "./?acao=voz", "icons": [{ "src": "icon-192.png", "sizes": "192x192" }] },

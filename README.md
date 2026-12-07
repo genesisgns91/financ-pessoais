@@ -19,6 +19,7 @@ manifest.json       Dados de instalação (nome, ícones, atalhos)
 *.png               Ícones
 tools/verificar.mjs Verificação básica (ver abaixo)
 tools/dividir.mjs   Script usado uma vez para separar o index.html antigo em arquivos
+worker/             Worker opcional da Cloudflare que recebe notificações do celular (ver abaixo)
 ```
 
 Os três CSS são carregados nessa ordem, que é a mesma ordem em que estavam no arquivo original.
@@ -37,8 +38,9 @@ Procure pelo nome da seção para achar o trecho.
 ## Serviços externos
 
 - **Firebase** (projeto `financ-pessoais`): login com Google e banco Firestore, com cache offline
-  no aparelho. A configuração fica no topo do `js/app.js`. Os dados ficam em coleções na raiz
-  (`despesas`, `receitas`, `contas`, `cartoes`, `metas`, `meta/...`).
+  no aparelho. A configuração fica no topo do `js/app.js`. Os dados de cada pessoa ficam em
+  `users/{uid}/...` (`despesas`, `receitas`, `contas`, `cartoes`, `metas`, `dividas`, `entrada`,
+  `meta/geral`, `meta/ia`...).
 - **IA**: o lançamento inteligente chama, em sequência, uma lista de Cloudflare Workers
   (`*.workers.dev`) definida no `js/app.js`; se um falhar, tenta o próximo.
 - **Bibliotecas por CDN**: Chart.js (gráficos); Tesseract.js, pdf.js e SheetJS (leitura de foto,
@@ -85,3 +87,55 @@ comparar com um `index.html` antigo:
 git show <commit-antigo>:index.html > /tmp/original.html
 node tools/verificar.mjs --comparar /tmp/original.html
 ```
+
+## Notificações do banco (Android)
+
+O Cofre não lê notificações sozinho (um app de navegador não tem essa permissão). O caminho é:
+**MacroDroid** (app Android) lê a notificação do app do banco → manda só o texto para o seu
+**Worker** na Cloudflare → o Cofre, quando aberto e logado, busca essa fila e coloca tudo na caixa
+**A conferir**, onde você confirma com um toque. O Worker não acessa o banco nem o Firebase; ele só
+guarda os textos por até 30 dias. Cada pessoa tem o próprio código secreto, então um mesmo Worker
+pode servir várias pessoas.
+
+### 1. Publicar o Worker (uma vez, pelo painel da Cloudflare)
+
+1. Em **Storage & Databases → KV**, crie um namespace chamado `cofre-entrada`.
+2. Em **Workers & Pages**, crie um Worker chamado `cofre-entrada` e publique o modelo "Hello World".
+3. Clique em **Edit code**, apague tudo, cole o conteúdo de `worker/cofre-entrada.js` e publique.
+4. No Worker, em **Settings → Bindings**, adicione um **KV namespace** com o nome de variável
+   `ENTRADA` apontando para o namespace `cofre-entrada`. Publique de novo.
+5. Anote o endereço do Worker (algo como `https://cofre-entrada.SEU-USUARIO.workers.dev`).
+
+(Quem preferir o terminal: `cd worker`, coloque o id do KV no `wrangler.toml` e rode `npx wrangler deploy`.)
+
+### 2. Ligar no Cofre
+
+Em **Config → Entrada automática → Notificações do celular**: cole o endereço do Worker, toque em
+**Salvar** e depois em **Gerar código secreto**. Toque em **Enviar teste**: em alguns segundos deve
+aparecer "Compra de R$ 1,23 em TESTE DO COFRE" em **A conferir** (pode descartar). Copie o
+**endereço para o MacroDroid**. Ele contém o código secreto; não compartilhe.
+
+### 3. Configurar o MacroDroid
+
+1. Instale o **MacroDroid** pela Play Store e permita o **acesso às notificações** quando ele pedir.
+   Nas configurações do Android, deixe o MacroDroid **sem restrição de bateria**.
+2. **Adicionar macro → Gatilho: Notificação → Notificação recebida**. Selecione os apps de banco
+   que quer acompanhar (ex.: Itaú, Caixa, PicPay, Mercado Pago, 99, Ticket, Bradesco). Conteúdo: qualquer.
+3. **Ação: Requisição HTTP** (em Conectividade/Web):
+   - Método: **POST**
+   - URL: o endereço copiado do Cofre (termina em `/in?t=...`)
+   - Corpo: texto. Use o botão de **texto mágico** (`...`) para inserir, nesta ordem, o **nome do
+     app**, o **título** e o **texto** da notificação, separados por espaço.
+4. Salve a macro. A partir daí, cada compra, Pix ou pagamento que gerar notificação vai aparecer
+   em **A conferir** na próxima vez que você abrir o Cofre (ele também verifica a cada 2 minutos
+   enquanto está aberto).
+
+Dicas: crie **regras** em Config → Entrada automática para cada banco (ex.: texto contém "Ticket" →
+cartão Ticket), assim o lançamento já chega com a conta ou o cartão certo. Notificações sem valor
+em R$ (propaganda, avisos) são descartadas automaticamente.
+
+### iPhone
+
+O iOS não deixa nenhum app ler notificações de outros apps. Alternativas: automação **Transação**
+do app Atalhos (compras com Apple Pay) ou **Mensagem** (SMS do banco), com a ação "Obter conteúdo
+de URL" fazendo POST para o mesmo endereço; ou importar o extrato OFX/CSV em **A conferir**.

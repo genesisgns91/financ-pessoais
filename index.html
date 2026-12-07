@@ -301,6 +301,7 @@
       <button data-cfg="tipos">Tipos</button>
       <button data-cfg="classes">Classes</button>
       <button data-cfg="formas">Formas de pagamento</button>
+      <button data-cfg="plano">Planejamento</button>
       <button data-cfg="ia">IA e padrões</button>
       <button data-cfg="dados">Backup e conta</button>
     </div>
@@ -323,6 +324,11 @@
       <div class="row-between"><div class="card-title" style="margin:0;">Formas de pagamento</div>
         <button class="btn btn-primary btn-sm" id="btnNovaForma">+ Forma</button></div>
       <div id="formasList" style="margin-top:14px;"></div>
+    </div>
+    <div class="card cfg-view" id="cfg-plano" style="display:none;">
+      <div class="card-title">🧭 Planejamento</div>
+      <div class="dash-hint">Ajusta a conta do "pode gastar" no Início e no Dashboard.</div>
+      <div id="cfgPlanoBody"></div>
     </div>
     <div class="card cfg-view" id="cfg-ia" style="display:none;">
       <div class="card-title">🧠 IA — padrões e perfil de gastos</div>

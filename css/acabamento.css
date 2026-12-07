@@ -114,3 +114,6 @@
   .pl-t p{ margin:8px 0 0; font-size:11.5px; line-height:1.4; color:var(--text-muted); }
   .hero-proj b{ color:#fff; font-weight:700; }
   @media(max-width:720px){ .plano-top strong{ font-size:22px; } }
+  .pl-contas{ display:flex; flex-wrap:wrap; gap:8px 16px; margin-top:4px; }
+  .pl-chk{ display:flex; align-items:center; gap:6px; font-size:13px; color:var(--text-primary); text-transform:none; letter-spacing:0; cursor:pointer; }
+  .pl-sub{ display:block; font-style:normal; font-size:11px; color:var(--text-muted); }

@@ -1,0 +1,50 @@
+plugins {
+    id 'com.android.application'
+}
+
+// Endereço do site do Cofre que o app abre. Vem da variável COFRE_URL (GitHub Actions) ou usa o padrão.
+def siteUrl = System.getenv('COFRE_URL') ?: 'https://genesisgns91.github.io/financ-pessoais/'
+if (!siteUrl.endsWith('/')) siteUrl += '/'
+def build = (System.getenv('VERSION_CODE') ?: '1') as int
+def chave = System.getenv('COFRE_KEYSTORE')
+
+android {
+    namespace 'io.github.genesisgns91.cofre'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'io.github.genesisgns91.cofre'
+        minSdk 24
+        targetSdk 34
+        versionCode build
+        versionName "1.0.${build}"
+        buildConfigField 'String', 'SITE_URL', "\"${siteUrl}\""
+    }
+
+    buildFeatures { buildConfig true }
+
+    signingConfigs {
+        if (chave) {
+            cofre {
+                storeFile file(chave)
+                storePassword System.getenv('COFRE_KEYSTORE_PASSWORD')
+                keyAlias 'cofre'
+                keyPassword System.getenv('COFRE_KEYSTORE_PASSWORD')
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            // Com a chave fixa (segredo no GitHub), cada APK novo instala por cima do anterior.
+            // Sem ela, usa uma chave temporária: funciona, mas para atualizar é preciso desinstalar antes.
+            signingConfig chave ? signingConfigs.cofre : signingConfigs.debug
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}

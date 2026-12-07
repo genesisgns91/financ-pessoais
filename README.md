@@ -12,7 +12,8 @@ PDF ou planilha). Pode ser instalado na tela inicial como aplicativo.
 index.html          Estrutura da página (HTML) e carregamento dos arquivos abaixo
 css/base.css        Estilos originais (componentes, formulários, modais, modo celular)
 css/redesign.css    Redesign: paleta, layout, sidebar, dashboards, Início no celular
-css/acabamento.css  Ajustes finais: visual sóbrio, tela de abertura, logo
+css/acabamento.css  Ajustes finais: visual sóbrio, tela de abertura, logo, telas novas
+css/tema.css        Paleta (escuro e claro), botões e fontes: carregado por último
 js/app.js           Todo o código do app (módulo ES): Firebase, telas, gráficos, IA
 sw.js               Service worker: cache para abrir offline
 manifest.json       Dados de instalação (nome, ícones, atalhos)
@@ -22,7 +23,7 @@ tools/dividir.mjs   Script usado uma vez para separar o index.html antigo em arq
 worker/             Worker opcional da Cloudflare que recebe notificações do celular (ver abaixo)
 ```
 
-Os três CSS são carregados nessa ordem, que é a mesma ordem em que estavam no arquivo original.
+Os CSS são carregados nessa ordem; os três primeiros mantêm a ordem do arquivo original e o tema.css vem por último.
 Ao adicionar estilos, coloque-os no fim de `css/acabamento.css` (ou crie um novo arquivo e
 inclua-o no `index.html` **e** no `sw.js`).
 

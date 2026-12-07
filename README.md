@@ -20,7 +20,8 @@ manifest.json       Dados de instalação (nome, ícones, atalhos)
 *.png               Ícones
 tools/verificar.mjs Verificação básica (ver abaixo)
 tools/dividir.mjs   Script usado uma vez para separar o index.html antigo em arquivos
-worker/             Worker opcional da Cloudflare que recebe notificações do celular (ver abaixo)
+android/            App Android (APK) que abre o site e lê notificações dos bancos (android/README.md)
+worker/             Worker opcional da Cloudflare, caminho avançado para notificações (ver abaixo)
 ```
 
 Os CSS são carregados nessa ordem; os três primeiros mantêm a ordem do arquivo original e o tema.css vem por último.
@@ -106,14 +107,19 @@ registrar a opção de compartilhar. No iPhone, apps de navegador não aparecem 
 
 ## Notificações do banco (Android)
 
-O Cofre não lê notificações sozinho (um app de navegador não tem essa permissão). O caminho é:
-**MacroDroid** (app Android) lê a notificação do app do banco → manda só o texto para o seu
-**Worker** na Cloudflare → o Cofre, quando aberto e logado, busca essa fila e coloca tudo na caixa
-**A conferir**, onde você confirma com um toque. O Worker não acessa o banco nem o Firebase; ele só
-guarda os textos por até 30 dias. Cada pessoa tem o próprio código secreto, então um mesmo Worker
-pode servir várias pessoas.
+O jeito recomendado é o **app Android do Cofre** (pasta `android/`): ele abre o mesmo site e lê sozinho
+as notificações dos apps de banco que você escolher, mandando o texto para **A conferir**. Não precisa
+de nenhum outro app nem de Cloudflare. Instalação e permissões: **[android/README.md](android/README.md)**.
 
-### 1. Publicar o Worker (uma vez, pelo painel da Cloudflare)
+### Avançado (opcional): Worker na Cloudflare + app de automação
+
+Para quem prefere um app de automação (ex.: MacroDroid) ou usa iPhone. O app de automação lê a
+notificação → manda só o texto para o seu **Worker** na Cloudflare → o Cofre, quando aberto e logado,
+busca essa fila e coloca tudo em **A conferir**. O Worker não acessa o banco nem o Firebase; ele só
+guarda os textos por até 30 dias. Cada pessoa tem o próprio código secreto. No app, fica em
+Config → Entrada automática → "Avançado".
+
+#### 1. Publicar o Worker (uma vez, pelo painel da Cloudflare)
 
 1. Em **Storage & Databases → KV**, crie um namespace chamado `cofre-entrada`.
 2. Em **Workers & Pages**, crie um Worker chamado `cofre-entrada` e publique o modelo "Hello World".
@@ -124,14 +130,14 @@ pode servir várias pessoas.
 
 (Quem preferir o terminal: `cd worker`, coloque o id do KV no `wrangler.toml` e rode `npx wrangler deploy`.)
 
-### 2. Ligar no Cofre
+#### 2. Ligar no Cofre
 
-Em **Config → Entrada automática → Notificações do celular**: cole o endereço do Worker, toque em
+Em **Config → Entrada automática → Avançado**: cole o endereço do Worker, toque em
 **Salvar** e depois em **Gerar código secreto**. Toque em **Enviar teste**: em alguns segundos deve
 aparecer "Compra de R$ 1,23 em TESTE DO COFRE" em **A conferir** (pode descartar). Copie o
 **endereço para o MacroDroid**. Ele contém o código secreto; não compartilhe.
 
-### 3. Configurar o MacroDroid
+#### 3. Configurar o MacroDroid
 
 1. Instale o **MacroDroid** pela Play Store e permita o **acesso às notificações** quando ele pedir.
    Nas configurações do Android, deixe o MacroDroid **sem restrição de bateria**.

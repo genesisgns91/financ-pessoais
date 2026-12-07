@@ -1,5 +1,5 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
-import { getAuth, GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRedirectResult, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import { getAuth, GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRedirectResult, onAuthStateChanged, signOut, signInWithCredential } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import {
   initializeFirestore, getDocs, writeBatch, persistentLocalCache, persistentMultipleTabManager, collection, doc, addDoc, updateDoc, deleteDoc,
   onSnapshot, setDoc, getDoc, getDocFromServer, getDocsFromServer
@@ -21,11 +21,14 @@ const auth = getAuth(app);
 let uid = null;
 const col = (...p)=>collection(db,'users',uid,...p);
 const dref = (...p)=>doc(db,'users',uid,...p);
+/* Dentro do app Android do Cofre (pasta android/) existe a ponte window.CofreAndroid; no navegador é null */
+const ANDROID = window.CofreAndroid || null;
+const PARAMS_INICIO = new URLSearchParams(location.search);
  
 /* ---------- estado em memória ---------- */
 const state = {
   categorias: [], tipos: [], classes: [], contas: [], formas: [], cartoes: [],
-  despesas: [], receitas: [], transferencias: [], metas: [], dividas: [], entrada: [], ia: {}, config: { mesesRetroativos: [] }
+  despesas: [], receitas: [], transferencias: [], metas: [], dividas: [], entrada: [], notificacoes: [], ia: {}, config: { mesesRetroativos: [] }
 };
 const openMonths = new Set();
 const openInvoices = new Set();
@@ -172,7 +175,7 @@ onSnapshot(dref('meta','geral'), snap=>{
   state.config = snap.exists()? snap.data() : {mesesRetroativos:[]};
   renderDespesas();
   renderDashboards();
-  renderSaldoTotal(); renderConfigPlano(); renderConfigEntrada(); renderConfigAuto(); buscarFilaNotificacoes();
+  renderSaldoTotal(); renderConfigPlano(); renderConfigEntrada(); renderConfigAuto(); renderConfigAndroid(); buscarFilaNotificacoes(); sincronizarAndroid(true);
 });
  
 listen('categorias','categorias', ()=>{ renderDespesas(); renderConfigCategorias(); renderDashboards(); });
@@ -187,6 +190,7 @@ listen('transferencias','transferencias', ()=>{ renderContas(); renderSaldoTotal
 listen('metas','metas', ()=>{ renderContas(); });
 listen('dividas','dividas', ()=>{ renderDividas(); renderSaldoTotal(); });
 listen('entrada','entrada', ()=>{ renderEntradaAviso(); });
+listen('notificacoes','notificacoes', ()=>{ processarNotificacoesAndroid(); });
  
 seedIfEmpty();
 }
@@ -1888,9 +1892,11 @@ onAuthStateChanged(auth,u=>{
   if(u&&uid&&u.uid!==uid){ location.reload(); return; }
   uid=u?u.uid:null;
   if(u) iniciarDados();
+  if(ANDROID){ if(u) sincronizarAndroid(false); else ANDROID.sair(); }
 });
-getRedirectResult(auth).catch(()=>{});
+if(!PARAMS_INICIO.has('app-login')) getRedirectResult(auth).catch(()=>{});
 document.getElementById('btnLogin').addEventListener('click',async()=>{
+  if(ANDROID){ ANDROID.entrarGoogle(); toast('Abrindo o navegador para você escolher a conta Google…'); return; }
   const p=new GoogleAuthProvider();
   try{ await signInWithPopup(auth,p); }
   catch(e){ if(['auth/popup-blocked','auth/operation-not-supported-in-this-environment','auth/web-storage-unsupported'].includes(e.code)) signInWithRedirect(auth,p);
@@ -1902,8 +1908,10 @@ const BACKUP_VERSAO=2;
 document.getElementById('btnExport').addEventListener('click',()=>{
   const data={versao:BACKUP_VERSAO, exportadoEm:new Date().toISOString(), ...Object.fromEntries(Object.keys(COLS).map(k=>[k,state[k]||[]])),
     ia:state.ia||{}, config:{mesesRetroativos:state.config?.mesesRetroativos||[], plano:state.config?.plano||null, entradaRegras:state.config?.entradaRegras||[], entradaAuto:state.config?.entradaAuto||null}};
-  const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([JSON.stringify(data,null,1)],{type:'application/json'}));
-  a.download='cofre-backup-'+todayKey()+'.json'; a.click(); toast('Backup exportado.');
+  const nome='cofre-backup-'+todayKey()+'.json', json=JSON.stringify(data,null,1);
+  if(ANDROID){ ANDROID.salvarArquivo(nome,'application/json',json); return; } // WebView não baixa arquivos: o Android pergunta onde salvar
+  const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([json],{type:'application/json'}));
+  a.download=nome; a.click(); toast('Backup exportado.');
 });
 document.getElementById('btnImport').addEventListener('click',()=>document.getElementById('fileImport').click());
 document.getElementById('fileImport').addEventListener('change',async e=>{
@@ -2812,6 +2820,14 @@ let recAtiva=null;
 function ditar(ta,btn,fim){
   const SR=window.SpeechRecognition||window.webkitSpeechRecognition, PAD='Toque e fale seus gastos';
   const lb=btn.parentElement&&btn.parentElement.querySelector('.mic-label'), msg=t=>{ if(lb) lb.textContent=t; }, vib=n=>{ if(navigator.vibrate) navigator.vibrate(n); };
+  if(!SR&&ANDROID){ // app Android: usa o ditado do próprio Android
+    const base=ta.value?ta.value+' ':'';
+    window.cofreVozResultado=t=>{ window.cofreVozResultado=null; btn.classList.remove('rec');
+      if(t===null){ toast('Ditado indisponível neste aparelho. Use o microfone do teclado.'); msg(PAD); return; }
+      if(!t){ msg('Não ouvi nada. Toque e tente de novo'); return; }
+      ta.value=base+t; if(fim){ msg('Interpretando…'); fim(); } else msg(PAD); };
+    btn.classList.add('rec'); msg('Ouvindo…'); ANDROID.ouvir(); return;
+  }
   if(!SR){ toast('Ditado não suportado neste navegador. Use o microfone do teclado.'); msg('Ditado indisponível aqui — use o microfone do teclado'); return; }
   if(recAtiva){ recAtiva.stop(); return; }
   const r=new SR(); recAtiva=r; r.lang='pt-BR'; r.interimResults=true; const base=ta.value?ta.value+' ':''; let erro=false;
@@ -3010,11 +3026,12 @@ async function receberCompartilhado(){
     setTimeout(()=>{ const resp=document.getElementById('iaResp'), btn=document.getElementById('iaEnviar'); if(resp&&btn) processarArquivo(outro,resp,btn); },200);
     return;
   }
-  if(texto){
-    const e=interpretarEntrada(texto,'compartilhado');
-    if(e.valor>0){ await addDoc(col('entrada'),e); toast('Recebido. Confira e confirme.'); openEntradaModal(); }
-    else { openIAModal(); setTimeout(()=>{ const ta=document.getElementById('iaTexto'); if(ta) ta.value=texto; },150); }
-  }
+  if(texto) await receberTexto(texto);
+}
+async function receberTexto(texto){
+  const e=interpretarEntrada(texto,'compartilhado');
+  if(e.valor>0){ await addDoc(col('entrada'),e); toast('Recebido. Confira e confirme.'); openEntradaModal(); }
+  else { openIAModal(); setTimeout(()=>{ const ta=document.getElementById('iaTexto'); if(ta) ta.value=texto; },150); }
 }
 let arquivoPendente=null;
 
@@ -3277,7 +3294,7 @@ setTimeout(()=>splashPronto('min'),2300); setTimeout(fecharSplash,7000);
 
 
 /* ---------- Instalação como aplicativo + atalhos ---------- */
-const emApp=()=>matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
+const emApp=()=>!!ANDROID||matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
 let promptInstall=null;
 addEventListener('beforeinstallprompt',e=>{ e.preventDefault(); promptInstall=e; renderInstalar(); });
 addEventListener('appinstalled',()=>{ promptInstall=null; renderInstalar(); toast('Aplicativo instalado!'); });
@@ -3307,6 +3324,122 @@ function acaoURL(){
   const a=new URLSearchParams(location.search).get('acao'); if(!a) return;
   history.replaceState(null,'',location.pathname);
   if(a==='despesa') openDespesaModal(null,todayKey()); else if(a==='receita') openReceitaModal(null); else if(a==='voz') openIAModal(); else if(a==='conferir') openEntradaModal(); else if(a==='compartilhado') receberCompartilhado().catch(e=>{ console.error(e); toast('Não consegui abrir o que foi compartilhado.'); });
+}
+
+/* ---------- App Android (pasta android/): login pelo navegador, leitor de notificações, botão voltar ---------- */
+/* O app Android abre este mesmo site e oferece a ponte window.CofreAndroid (ANDROID). As notificações lidas por ele
+   chegam em users/{uid}/notificacoes; aqui elas viram itens de "A conferir" com as mesmas regras por banco.
+   Isso roda em qualquer aparelho aberto e logado (celular ou computador). No navegador, nada muda. */
+const PACOTE_ANDROID='io.github.genesisgns91.cofre';
+const APK_URL='https://github.com/genesisgns91/financ-pessoais/releases/latest';
+const cfgAndroid=()=>({apps:[],...(state.config?.leitorAndroid||{})});
+function sincronizarAndroid(comApps){ // comApps: só depois que a config (meta/geral) chegou
+  const u=auth.currentUser; if(!ANDROID||!u) return;
+  const dados={uid:u.uid, refreshToken:u.refreshToken, apiKey:firebaseConfig.apiKey, projectId:firebaseConfig.projectId, site:location.origin+location.pathname};
+  if(comApps) dados.apps=cfgAndroid().apps.map(a=>a.pacote);
+  try{ ANDROID.configurar(JSON.stringify(dados)); }catch(e){ console.warn('ponte Android',e); }
+}
+let processandoNotif=false;
+async function processarNotificacoesAndroid(){
+  if(processandoNotif||!uid||!state.notificacoes.length) return;
+  processandoNotif=true;
+  try{
+    const chaves=new Set([...state.entrada,...state.despesas,...state.receitas].map(x=>x.chave||x.importChave).filter(Boolean));
+    const b=writeBatch(db); let novos=0;
+    for(const it of state.notificacoes.slice(0,200)){
+      b.delete(dref('notificacoes',it.id));
+      const chave='a:'+it.id; if(chaves.has(chave)) continue;
+      const texto=[it.app,it.title,it.text].filter(Boolean).join(' — ');
+      const e=interpretarEntrada(texto,'notificação'+(it.app?' '+it.app:''));
+      if(!(e.valor>0)) continue; // sem valor = aviso/propaganda do banco
+      const dia=String(it.recebidoEm||'').slice(0,10);
+      if(/^\d{4}-\d{2}-\d{2}$/.test(dia)&&!/\d{2}\/\d{2}/.test((it.title||'')+' '+(it.text||''))) e.data=dia;
+      b.set(doc(col('entrada')),{...e,chave}); novos++;
+    }
+    await b.commit();
+    if(novos) toast(`📥 ${novos} lançamento${novos>1?'s':''} novo${novos>1?'s':''} para conferir.`);
+  }catch(err){ console.warn('notificações do Android',err); }
+  finally{ processandoNotif=false; }
+}
+function renderConfigAndroid(){
+  const el=document.getElementById('cfgAndroidBody'); if(!el) return;
+  if(!ANDROID){
+    el.innerHTML=`<div class="dash-hint">No celular Android, o <b>app do Cofre</b> lê sozinho as notificações dos bancos que você escolher e manda para "A conferir", sem nenhum outro app. Baixe o arquivo <b>Cofre.apk</b> em <a href="${APK_URL}" target="_blank" rel="noopener">Releases do projeto no GitHub</a>, instale e entre com a mesma conta. O passo a passo está em <b>android/README.md</b>.</div>`;
+    return;
+  }
+  let st={}; try{ st=JSON.parse(ANDROID.status()); }catch(_){}
+  const apps=cfgAndroid().apps, quando=t=>t?new Date(t).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}):'nunca';
+  el.innerHTML=`<div class="cfg-item">
+      <div class="name">${st.permissao?'✅ Acesso às notificações liberado':'⚠️ Falta liberar o acesso às notificações'}</div>
+      ${st.permissao?'':`<div class="dash-hint" style="margin-top:6px">Toque em <b>Liberar acesso</b>, ative o <b>Cofre</b> e confirme. Se o Android avisar que é uma <b>configuração restrita</b>: toque em <b>Informações do app</b>, depois no menu <b>⋮</b> (canto de cima) → <b>Permitir configurações restritas</b>, e volte em Liberar acesso.</div>
+      <div class="row-between" style="margin-top:8px;justify-content:flex-start;gap:8px;flex-wrap:wrap"><button class="btn btn-primary btn-sm" id="anPerm">Liberar acesso</button><button class="btn btn-ghost btn-sm" id="anInfo">Informações do app</button></div>`}
+    </div>
+    <div class="field full" style="margin-top:12px"><label>Apps que o Cofre acompanha</label>
+      <div class="an-chips">${apps.length?apps.map((a,i)=>`<span class="an-chip">${esc(a.nome||a.pacote)}<button data-an-del="${i}" aria-label="Tirar ${esc(a.nome||'')}">×</button></span>`).join(''):'<div class="empty-msg">Nenhum app escolhido ainda.</div>'}</div></div>
+    <div class="row-between" style="margin-top:10px;justify-content:flex-start;gap:8px;flex-wrap:wrap">
+      <button class="btn btn-primary btn-sm" id="anEscolher">Escolher apps</button><button class="btn btn-ghost btn-sm" id="anTeste">Enviar teste</button></div>
+    <div class="dash-hint" style="margin-top:10px">Última notificação lida: ${quando(st.ultimaLeitura)} • último envio: ${quando(st.ultimoEnvio)}${st.pendentes?` • ${st.pendentes} esperando internet`:''}${st.ultimoErro?`<br>⚠️ ${esc(st.ultimoErro)}`:''}<br>Só saem do aparelho as notificações com valor em R$ dos apps escolhidos. App Android versão ${esc(st.versao||'')}.</div>`;
+  const $=i=>document.getElementById(i);
+  if($('anPerm')) $('anPerm').addEventListener('click',()=>ANDROID.abrirPermissaoNotificacoes());
+  if($('anInfo')) $('anInfo').addEventListener('click',()=>ANDROID.abrirInfoApp());
+  $('anEscolher').addEventListener('click',abrirEscolhaApps);
+  $('anTeste').addEventListener('click',()=>{ ANDROID.enviarTeste(); toast('Teste enviado. Em alguns segundos aparece em A conferir (pode descartar).'); setTimeout(renderConfigAndroid,4000); });
+  el.querySelectorAll('[data-an-del]').forEach(b=>b.addEventListener('click',async()=>{ const n=apps.slice(); n.splice(+b.dataset.anDel,1); await setDoc(dref('meta','geral'),{leitorAndroid:{...cfgAndroid(),apps:n}},{merge:true}); }));
+}
+function abrirEscolhaApps(){
+  let lista=[]; try{ lista=JSON.parse(ANDROID.listarApps()); }catch(_){}
+  const sel=new Set(cfgAndroid().apps.map(a=>a.pacote));
+  lista.sort((a,b)=>(sel.has(b.pacote)-sel.has(a.pacote))||a.nome.localeCompare(b.nome,'pt-BR'));
+  openModal(`<div class="modal-head"><h3>Apps de banco</h3><button class="btn btn-icon" id="mClose">${svgIcon('x')}</button></div>
+    <div class="dash-hint">Marque os apps de banco, cartão e carteira digital. O Cofre ignora as notificações de todos os outros.</div>
+    <input id="anBusca" placeholder="Buscar app…" style="width:100%;margin:10px 0">
+    <div class="an-lista">${lista.map(a=>`<label class="an-op"><input type="checkbox" value="${esc(a.pacote)}" data-nome="${esc(a.nome)}" ${sel.has(a.pacote)?'checked':''}><span>${esc(a.nome)}</span></label>`).join('')||'<div class="empty-msg">Não consegui listar os apps.</div>'}</div>
+    <div class="modal-actions"><button class="btn btn-ghost" id="mCancel">Cancelar</button><button class="btn btn-primary" id="anSalvar">Salvar</button></div>`);
+  const $=i=>document.getElementById(i);
+  $('mClose').addEventListener('click',closeModal); $('mCancel').addEventListener('click',closeModal);
+  $('anBusca').addEventListener('input',e=>{ const q=normalizar(e.target.value); modalBox.querySelectorAll('.an-op').forEach(l=>{ l.style.display=normalizar(l.textContent).includes(q)?'':'none'; }); });
+  $('anSalvar').addEventListener('click',async()=>{
+    const apps=[...modalBox.querySelectorAll('.an-op input:checked')].map(c=>({pacote:c.value,nome:c.dataset.nome}));
+    await setDoc(dref('meta','geral'),{leitorAndroid:{...cfgAndroid(),apps}},{merge:true}); closeModal();
+    toast(apps.length?`Pronto: ${apps.length} app${apps.length>1?'s':''} acompanhado${apps.length>1?'s':''}.`:'Nenhum app será lido.');
+  });
+}
+/* Página aberta no navegador pelo app (?app-login=1): o Google não permite login dentro de apps com WebView,
+   então a pessoa entra aqui e volta para o app levando só o token do Google (com um código de conferência). */
+function paginaLoginApp(estado){
+  const ov=document.createElement('div'); ov.className='app-login';
+  ov.innerHTML=`<div class="app-login-box"><img src="icon-192.png" alt="" width="72" height="72"><h2>Entrar no app Cofre</h2>
+    <p id="alMsg">Escolha sua conta Google. Depois você volta para o app.</p>
+    <button class="btn btn-primary" id="alEntrar">Entrar com Google</button>
+    <button class="btn btn-primary" id="alVoltar" style="display:none">Voltar para o app Cofre</button></div>`;
+  document.body.appendChild(ov);
+  const msg=t=>{ document.getElementById('alMsg').textContent=t; };
+  const concluir=res=>{
+    const c=res&&GoogleAuthProvider.credentialFromResult(res);
+    if(!c||!c.idToken){ msg('Não recebi a confirmação do Google. Toque em Entrar de novo.'); return; }
+    const url=`intent://login#Intent;scheme=cofre;package=${PACOTE_ANDROID};S.idToken=${encodeURIComponent(c.idToken)};S.estado=${encodeURIComponent(estado)};end`;
+    const a=document.getElementById('alVoltar'); a.onclick=()=>{ location.href=url; }; a.style.display=''; document.getElementById('alEntrar').style.display='none';
+    msg('Pronto! Se o app não abrir sozinho, toque no botão abaixo.'); location.href=url;
+  };
+  getRedirectResult(auth).then(r=>{ if(r) concluir(r); }).catch(e=>msg('Falha no login: '+(e.code||e.message)));
+  document.getElementById('alEntrar').addEventListener('click',async()=>{
+    const p=new GoogleAuthProvider(); p.setCustomParameters({prompt:'select_account'});
+    try{ concluir(await signInWithPopup(auth,p)); }
+    catch(e){ if(['auth/popup-blocked','auth/operation-not-supported-in-this-environment'].includes(e.code)) signInWithRedirect(auth,p);
+      else if(e.code!=='auth/popup-closed-by-user') msg('Falha no login: '+(e.code||e.message)); }
+  });
+}
+if(PARAMS_INICIO.has('app-login')&&!ANDROID) paginaLoginApp(PARAMS_INICIO.get('estado')||'');
+if(ANDROID){
+  window.cofreAndroidLogin=async()=>{
+    const t=ANDROID.loginPendente(); if(!t) return;
+    try{ await signInWithCredential(auth,GoogleAuthProvider.credential(t)); toast('Pronto, você entrou.'); }
+    catch(e){ toast('Falha no login: '+(e.code||e.message)); }
+  };
+  window.cofreAndroidLogin();
+  window.cofreAndroidVoltou=()=>renderConfigAndroid();
+  window.cofreVoltar=()=>{ if(overlay.classList.contains('active')){ closeModal(); return true; } return false; };
+  window.cofreAndroidTexto=t=>{ let n=0; const tentar=()=>{ if(uid) receberTexto(t).catch(e=>{ console.error(e); toast('Não consegui abrir o texto compartilhado.'); }); else if(n++<40) setTimeout(tentar,500); }; tentar(); };
 }
 
 openMonths.add(todayKey());

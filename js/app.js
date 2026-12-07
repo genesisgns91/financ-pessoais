@@ -25,7 +25,7 @@ const dref = (...p)=>doc(db,'users',uid,...p);
 /* ---------- estado em memória ---------- */
 const state = {
   categorias: [], tipos: [], classes: [], contas: [], formas: [], cartoes: [],
-  despesas: [], receitas: [], transferencias: [], metas: [], dividas: [], ia: {}, config: { mesesRetroativos: [] }
+  despesas: [], receitas: [], transferencias: [], metas: [], dividas: [], entrada: [], ia: {}, config: { mesesRetroativos: [] }
 };
 const openMonths = new Set();
 const openInvoices = new Set();
@@ -172,7 +172,7 @@ onSnapshot(dref('meta','geral'), snap=>{
   state.config = snap.exists()? snap.data() : {mesesRetroativos:[]};
   renderDespesas();
   renderDashboards();
-  renderSaldoTotal(); renderConfigPlano();
+  renderSaldoTotal(); renderConfigPlano(); renderConfigEntrada();
 });
  
 listen('categorias','categorias', ()=>{ renderDespesas(); renderConfigCategorias(); renderDashboards(); });
@@ -186,6 +186,7 @@ listen('receitas','receitas', ()=>{ renderReceitas(); renderContas(); renderSald
 listen('transferencias','transferencias', ()=>{ renderContas(); renderSaldoTotal(); renderDashboards(); });
 listen('metas','metas', ()=>{ renderContas(); });
 listen('dividas','dividas', ()=>{ renderDividas(); renderSaldoTotal(); });
+listen('entrada','entrada', ()=>{ renderEntradaAviso(); });
  
 seedIfEmpty();
 }
@@ -1897,11 +1898,11 @@ document.getElementById('btnLogin').addEventListener('click',async()=>{
     else if(!['auth/popup-closed-by-user','auth/cancelled-popup-request'].includes(e.code)) toast('Falha no login: '+e.code); }
 });
 document.getElementById('btnLogout').addEventListener('click',()=>{ if(confirm('Sair da conta?')) signOut(auth).then(()=>location.reload()); });
-const COLS={categorias:'categorias',tipos:'tipos',classes:'classes',contas:'contas',formas:'formasPagamento',cartoes:'cartoes',despesas:'despesas',receitas:'receitas',transferencias:'transferencias',metas:'metas',dividas:'dividas'};
+const COLS={categorias:'categorias',tipos:'tipos',classes:'classes',contas:'contas',formas:'formasPagamento',cartoes:'cartoes',despesas:'despesas',receitas:'receitas',transferencias:'transferencias',metas:'metas',dividas:'dividas',entrada:'entrada'};
 const BACKUP_VERSAO=2;
 document.getElementById('btnExport').addEventListener('click',()=>{
   const data={versao:BACKUP_VERSAO, exportadoEm:new Date().toISOString(), ...Object.fromEntries(Object.keys(COLS).map(k=>[k,state[k]||[]])),
-    ia:state.ia||{}, config:{mesesRetroativos:state.config?.mesesRetroativos||[], plano:state.config?.plano||null}};
+    ia:state.ia||{}, config:{mesesRetroativos:state.config?.mesesRetroativos||[], plano:state.config?.plano||null, entradaRegras:state.config?.entradaRegras||[]}};
   const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([JSON.stringify(data,null,1)],{type:'application/json'}));
   a.download='cofre-backup-'+todayKey()+'.json'; a.click(); toast('Backup exportado.');
 });
@@ -1926,6 +1927,7 @@ document.getElementById('fileImport').addEventListener('change',async e=>{
       const unidos=[...new Set([...(state.config?.mesesRetroativos||[]),...retro])].sort();
       await gravar(dref('meta','geral'),{mesesRetroativos:unidos,seeded:true},{merge:true});
     }
+    if(Array.isArray(data.config?.entradaRegras) && data.config.entradaRegras.length) await gravar(dref('meta','geral'),{entradaRegras:data.config.entradaRegras},{merge:true});
     if(data.config?.plano && typeof data.config.plano==='object') await gravar(dref('meta','geral'),{plano:data.config.plano},{merge:true});
     if(n) await b.commit();
     toast('Backup importado: '+total+' registros.');
@@ -2326,6 +2328,176 @@ function openDividaModal(id,ladoNovo){
 document.getElementById('btnNovaDivida').addEventListener('click',()=>openDividaModal(null,'devo'));
 document.getElementById('btnNovoReceber').addEventListener('click',()=>openDividaModal(null,'receber'));
 
+/* ---------- Caixa "A conferir": lançamentos que chegam prontos para confirmar ---------- */
+/* Coleção "entrada": {origem, texto, tipo:'despesa'|'receita', valor, data:'YYYY-MM-DD', descricao, pagarCom:'conta:id'|'cartao:id'|'',
+   categoriaId, criadoEm}. Hoje entra por "colar texto"; nas próximas etapas, também por notificação, e-mail e extrato.
+   Ao confirmar, o app procura um lançamento PREVISTO parecido (mesmo valor, mês próximo, descrição parecida) e só marca
+   como pago/recebido; se não achar, cria o lançamento. Regras por banco/app ficam em meta/geral.entradaRegras. */
+const RX_RECEITA=/(recebe(u|mos)|recebid[oa]|pix recebido|transfer[eê]ncia recebida|dep[oó]sito|cr[eé]dito (em conta|de sal)|sal[aá]rio|cashback|estorno|reembolso|rendimento)/i;
+function parseValorBR(t){
+  const m=String(t).match(/R\$\s*(-?[\d.]+,\d{2})/i)||String(t).match(/(?:^|[^\d,.])(\d{1,3}(?:\.\d{3})*,\d{2})(?![\d])/);
+  return m?Number(m[1].replace(/\./g,'').replace(',','.')):0;
+}
+function parseDataBR(t){
+  const m=String(t).match(/\b(\d{2})\/(\d{2})(?:\/(\d{2,4}))?\b/); if(!m) return hojeISO();
+  const hoje=new Date(), a=m[3]?(m[3].length===2?'20'+m[3]:m[3]):String(hoje.getFullYear()), iso=`${a}-${m[2]}-${m[1]}`;
+  return /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(iso)?iso:hojeISO();
+}
+function parseDescricao(t){
+  const s=String(t).replace(/\s+/g,' ').replace(/R\$\s*-?[\d.,]+/g,' ');
+  const IGN=/^(PIX|TED|DOC|CPF|CNPJ|BRL|APROVADA|APROVADO|COMPRA|VALOR|CARTAO|CARTÃO|FINAL|DEBITO|DÉBITO|CREDITO|CRÉDITO|ITAU|ITAÚ|NUBANK|CAIXA|BRADESCO)$/;
+  // 1) nome em MAIÚSCULAS (como os bancos costumam mostrar o estabelecimento)
+  const runs=(s.match(/\b[A-ZÀ-Ý0-9*&'.-]{2,}(?:\s+[A-ZÀ-Ý0-9*&'.-]{2,})*/g)||[]).map(x=>x.split(' ').filter(w=>!IGN.test(w)&&!/^\d+([\/.:-]\d+)*$/.test(w)).join(' ').trim()).filter(x=>/[A-ZÀ-Ý]{2}/.test(x));
+  if(runs.length) return runs.sort((a,b)=>b.length-a.length)[0].slice(0,40);
+  // 2) o que vem depois de "em/no/na/para/de"
+  const ruim=/^(d[eé]bito|cr[eé]dito|valor|r\$|seu|sua|conta|cart[aã]o|um|uma|hoje|\d)/i;
+  const ms=[...s.matchAll(/\b(?:em|no|na|para|de)\s+([A-Za-zÀ-ú0-9*][^,.;:!\n]{1,40}?)(?=\s+(?:no valor|em \d|dia|às|com|foi)\b|[,.;!\n]|\s*$)/gi)].map(m=>m[1].trim()).filter(x=>!ruim.test(x));
+  if(ms.length) return ms[ms.length-1].slice(0,40);
+  return '';
+}
+const regrasEntrada=()=>Array.isArray(state.config?.entradaRegras)?state.config.entradaRegras:[];
+function regraPara(texto){
+  const t=normalizar(texto);
+  return regrasEntrada().find(r=>String(r.contem||'').split(',').map(x=>normalizar(x.trim())).filter(Boolean).some(x=>t.includes(x)))||null;
+}
+function interpretarEntrada(texto,origem){
+  const r=regraPara(texto), tipo=r&&r.tipo&&r.tipo!=='auto'?r.tipo:(RX_RECEITA.test(texto)?'receita':'despesa');
+  return {origem:origem||'texto', texto:String(texto).slice(0,600), tipo, valor:parseValorBR(texto), data:parseDataBR(texto),
+    descricao:parseDescricao(texto)||(r&&r.nome)||(tipo==='receita'?'Recebimento':'Gasto'), pagarCom:r?(r.pagarCom||''):'', categoriaId:r?(r.categoriaId||null):null, regra:r?r.nome||'':'' , criadoEm:Date.now()};
+}
+const tokens=t=>new Set(normalizar(String(t).replace(/\s*\(\d+\/\d+\)$/,'')).split(/[^a-z0-9]+/).filter(w=>w.length>2));
+function similaridade(a,b){ const A=tokens(a), B=tokens(b); if(!A.size||!B.size) return 0; let i=0; A.forEach(x=>{ if(B.has(x)) i++; }); return i/Math.min(A.size,B.size); }
+/* procura um lançamento previsto que provavelmente é este */
+function encontrarPrevisto(e){
+  if(!(e.valor>0)) return null;
+  const mes=String(e.data||hojeISO()).slice(0,7), mo=monthOrder(mes);
+  const pool=e.tipo==='receita'?state.receitas.filter(r=>!receitaRecebida(r)||r.recebido===false):state.despesas.filter(d=>!d.pago&&!d.cartaoId);
+  let melhor=null;
+  pool.forEach(x=>{
+    if(Math.abs(monthOrder(x.mes)-mo)>1) return;
+    const v=Number(x.valor||0), dif=Math.abs(v-e.valor)/Math.max(v,e.valor), sim=similaridade(x.descricao,e.descricao);
+    if(!(dif<=0.03||(sim>=0.5&&dif<=0.25))) return;
+    const score=sim*2+(1-dif)*1.5+(x.mes===mes?0.5:0);
+    if(!melhor||score>melhor.score) melhor={x,score,sim,dif};
+  });
+  return melhor;
+}
+function renderEntradaAviso(){
+  const n=state.entrada.length, el=document.getElementById('entradaAviso');
+  if(el) el.innerHTML=n?`<button class="entrada-aviso" id="abrirEntrada"><span class="ea-n">${n}</span><span><b>${n===1?'1 lançamento':n+' lançamentos'} para conferir</b><small>Confirme em um toque</small></span><span class="ea-go">›</span></button>`:'';
+  const b=document.getElementById('abrirEntrada'); if(b) b.addEventListener('click',openEntradaModal);
+  const bd=document.getElementById('entradaBadge'); if(bd){ bd.textContent=n||''; bd.style.display=n?'':'none'; }
+  if(modalBox&&modalBox.querySelector('#entradaLista')) desenharEntrada();
+}
+function pagarComOpts(sel,tipo){
+  return '<option value="">—</option><optgroup label="Contas">'+state.contas.map(c=>`<option value="conta:${c.id}" ${sel==='conta:'+c.id?'selected':''}>${esc(c.nome)}</option>`).join('')+'</optgroup>'
+    +(tipo==='receita'?'':'<optgroup label="Cartões">'+state.cartoes.map(c=>`<option value="cartao:${c.id}" ${sel==='cartao:'+c.id?'selected':''}>${esc(c.nome)}</option>`).join('')+'</optgroup>');
+}
+function desenharEntrada(){
+  const box=modalBox.querySelector('#entradaLista'); if(!box) return;
+  const itens=state.entrada.slice().sort((a,b)=>(b.criadoEm||0)-(a.criadoEm||0));
+  box.innerHTML=itens.map(e=>{
+    const m=encontrarPrevisto(e), mx=m&&m.x;
+    return `<div class="en-item ${e.tipo}" data-id="${e.id}">
+      <div class="en-top"><span class="tag ${e.tipo==='receita'?'':'parcela'}">${e.tipo==='receita'?'Entrada':'Saída'}</span>${e.regra?`<span class="tag">${esc(e.regra)}</span>`:''}<span class="en-orig">${esc(e.origem||'')}</span></div>
+      ${e.texto?`<div class="en-texto">${esc(e.texto)}</div>`:''}
+      <div class="en-campos">
+        <div class="field"><label>Tipo</label><select class="enTipo"><option value="despesa" ${e.tipo!=='receita'?'selected':''}>Despesa</option><option value="receita" ${e.tipo==='receita'?'selected':''}>Receita</option></select></div>
+        <div class="field en-desc"><label>Descrição</label><input class="enDesc" value="${esc(e.descricao||'')}"></div>
+        <div class="field"><label>Valor (R$)</label><input class="enVal" type="number" step="0.01" value="${e.valor||''}"></div>
+        <div class="field"><label>Data</label><input class="enData" type="date" value="${esc(e.data||hojeISO())}"></div>
+        <div class="field"><label>${e.tipo==='receita'?'Recebido em':'Pago com'}</label><select class="enPag">${pagarComOpts(e.pagarCom,e.tipo)}</select></div>
+        ${e.tipo==='receita'?'':`<div class="field"><label>Categoria</label><select class="enCat"><option value="">Automática</option>${optionsHtml(state.categorias,e.categoriaId)}</select></div>`}
+      </div>
+      ${mx?`<label class="en-match"><input type="checkbox" class="enMatch" value="${mx.id}" checked><span>Já estava previsto: <b>${esc(mx.descricao)}</b> (${monthLabel(mx.mes)}, ${fmt(mx.valor)}). Marcar como ${e.tipo==='receita'?'recebido':'pago'} em vez de lançar de novo.</span></label>`:''}
+      <div class="en-acoes"><button class="btn btn-ghost btn-sm enDesc-x">Descartar</button><button class="btn btn-primary btn-sm enOk">Confirmar</button></div>
+    </div>`;
+  }).join('')||'<div class="empty-msg">Nada para conferir. 🎉</div>';
+  box.querySelectorAll('.enTipo').forEach(s=>s.addEventListener('change',async()=>{ const id=s.closest('.en-item').dataset.id; await updateDoc(dref('entrada',id),{tipo:s.value}); }));
+  box.querySelectorAll('.enOk').forEach(b=>b.addEventListener('click',async()=>{ b.disabled=true; await confirmarEntrada(b.closest('.en-item'),true); }));
+  box.querySelectorAll('.enDesc-x').forEach(b=>b.addEventListener('click',async()=>{ await deleteDoc(dref('entrada',b.closest('.en-item').dataset.id)); }));
+  const tudo=modalBox.querySelector('#enTudo'); if(tudo) tudo.style.display=itens.length>1?'':'none';
+}
+/* confirma um item da caixa: concilia com o previsto ou cria o lançamento */
+async function confirmarEntrada(row,classificar){
+  const id=row.dataset.id, e=byId(state.entrada,id); if(!e) return false;
+  const q=c=>{ const n=row.querySelector(c); return n?n.value:''; };
+  const tipo=q('.enTipo')||e.tipo, valor=round2(Number(q('.enVal'))||0), data=dataOk(q('.enData')), descricao=q('.enDesc').trim()||e.descricao, pagarCom=q('.enPag');
+  if(!(valor>0)){ toast('Informe o valor.'); return false; }
+  const [pt,pid]=String(pagarCom||'').split(':'), match=row.querySelector('.enMatch:checked');
+  try{
+    if(match){
+      const nomeCol=tipo==='receita'?'receitas':'despesas', upd=tipo==='receita'?{recebido:true,valor}:{pago:true,valor};
+      if(pt==='conta') upd.contaId=pid;
+      await updateDoc(dref(nomeCol,match.value),upd);
+    } else if(tipo==='receita'){
+      await addDoc(col('receitas'),{descricao,valor,mes:data.slice(0,7),contaId:pt==='conta'?pid:((state.contas[0]||{}).id||null),recebido:true});
+    } else {
+      const l={descricao,valor,valorTipo:'total',data,parcelas:1,pagarCom,categoriaId:q('.enCat')||e.categoriaId||null};
+      if(classificar) await autoClassificar(l,valor);
+      await salvarLancamentoIA(l);
+    }
+    await deleteDoc(dref('entrada',id));
+    return true;
+  }catch(err){ console.error(err); toast('Não foi possível confirmar: '+(err.code||err.message)); return false; }
+}
+function openEntradaModal(){
+  openModal(`<div class="modal-head"><h3>A conferir</h3><button class="btn btn-icon" id="mClose">${svgIcon('x')}</button></div>
+    <div class="dash-hint">Lançamentos que chegaram prontos. Confira, ajuste se precisar e confirme. Se já estava previsto, o app só marca como pago.</div>
+    <details class="en-colar"><summary>＋ Colar texto de notificação, SMS ou comprovante</summary>
+      <textarea id="enTexto" rows="4" placeholder="Ex: Compra aprovada no valor de R$ 45,90 em PADARIA CENTRAL. Separe vários com uma linha em branco."></textarea>
+      <button class="btn btn-ghost btn-sm" id="enAdd">Adicionar à lista</button></details>
+    <div id="entradaLista"></div>
+    <div class="modal-actions"><button class="btn btn-ghost" id="mCancel">Fechar</button><button class="btn btn-primary" id="enTudo">Confirmar todos</button></div>`);
+  modalBox.style.maxWidth='860px';
+  const $=i=>document.getElementById(i);
+  $('mClose').addEventListener('click',closeModal); $('mCancel').addEventListener('click',closeModal);
+  $('enAdd').addEventListener('click',async()=>{
+    const partes=$('enTexto').value.split(/\n\s*\n/).map(x=>x.trim()).filter(Boolean); if(!partes.length) return;
+    await Promise.all(partes.map(t=>addDoc(col('entrada'),interpretarEntrada(t,'colado'))));
+    $('enTexto').value=''; toast(partes.length+' adicionado'+(partes.length>1?'s':'')+'.');
+  });
+  $('enTudo').addEventListener('click',async ev=>{
+    const b=ev.currentTarget; b.disabled=true; b.textContent='Confirmando…'; let ok=0;
+    for(const row of [...modalBox.querySelectorAll('.en-item')]) if(await confirmarEntrada(row,false)) ok++;
+    b.disabled=false; b.textContent='Confirmar todos'; toast(ok+' confirmado'+(ok!==1?'s':'')+'.');
+  });
+  desenharEntrada();
+}
+/* Config → Entrada automática: regras por banco/app (personalizáveis por cada pessoa) */
+function renderConfigEntrada(){
+  const el=document.getElementById('cfgEntradaBody'); if(!el) return;
+  const rs=regrasEntrada(), pag=v=>{ const [t,id]=String(v||'').split(':'), x=byId(t==='cartao'?state.cartoes:state.contas,id); return x?x.nome:'—'; };
+  el.innerHTML=rs.map((r,i)=>`<div class="cfg-item"><div class="cfg-item-head"><div class="name">${esc(r.nome||'Regra')} <span class="mono" style="color:var(--text-muted);font-weight:400;font-size:11px">contém: ${esc(r.contem||'')}</span></div>
+      <button class="btn btn-icon" data-edit-regra="${i}">${svgIcon('edit')}</button><button class="btn btn-icon" data-del-regra="${i}" style="color:var(--rose)">${svgIcon('trash')}</button></div>
+      <div class="limit-row"><span>${{auto:'Detectar entrada/saída',despesa:'Sempre saída',receita:'Sempre entrada'}[r.tipo||'auto']} • ${esc(pag(r.pagarCom))}${r.categoriaId?' • '+esc((byId(state.categorias,r.categoriaId)||{}).nome||''):''}</span></div></div>`).join('')
+    ||'<div class="empty-msg">Nenhuma regra. Sem regra, o app ainda lê valor, data e descrição; a regra só diz de qual conta ou cartão é.</div>';
+  el.querySelectorAll('[data-edit-regra]').forEach(b=>b.addEventListener('click',()=>openRegraModal(+b.dataset.editRegra)));
+  el.querySelectorAll('[data-del-regra]').forEach(b=>b.addEventListener('click',async()=>{ if(!confirm('Excluir esta regra?')) return; const n=regrasEntrada().slice(); n.splice(+b.dataset.delRegra,1); await setDoc(dref('meta','geral'),{entradaRegras:n},{merge:true}); }));
+}
+function openRegraModal(i){
+  const r=i==null?null:regrasEntrada()[i];
+  openModal(`<div class="modal-head"><h3>${r?'Editar regra':'Nova regra'}</h3><button class="btn btn-icon" id="mClose">${svgIcon('x')}</button></div>
+    <div class="form-grid">
+      <div class="field"><label>Nome</label><input id="rgNome" value="${r?esc(r.nome||''):''}" placeholder="Ex: Itaú, Ticket Alimentação"></div>
+      <div class="field"><label>Se o texto contiver (separe por vírgula)</label><input id="rgContem" value="${r?esc(r.contem||''):''}" placeholder="Ex: Itaú, final 1234"></div>
+      <div class="field"><label>Entrada ou saída</label><select id="rgTipo">${[['auto','Detectar pelo texto'],['despesa','Sempre saída'],['receita','Sempre entrada']].map(([v,l])=>`<option value="${v}" ${(r?r.tipo||'auto':'auto')===v?'selected':''}>${l}</option>`).join('')}</select></div>
+      <div class="field"><label>Conta ou cartão</label><select id="rgPag">${pagarComOpts(r?r.pagarCom:'')}</select></div>
+      <div class="field"><label>Categoria padrão (opcional)</label><select id="rgCat"><option value="">Automática</option>${optionsHtml(state.categorias,r?r.categoriaId:null)}</select></div>
+    </div>
+    <div class="modal-actions"><button class="btn btn-ghost" id="mCancel">Cancelar</button><button class="btn btn-primary" id="mSave">Salvar</button></div>`);
+  const $=x=>document.getElementById(x);
+  $('mClose').addEventListener('click',closeModal); $('mCancel').addEventListener('click',closeModal);
+  $('mSave').addEventListener('click',async()=>{
+    const nova={nome:$('rgNome').value.trim(),contem:$('rgContem').value.trim(),tipo:$('rgTipo').value,pagarCom:$('rgPag').value,categoriaId:$('rgCat').value||null};
+    if(!nova.contem){ toast('Informe o texto que identifica a notificação.'); return; }
+    const n=regrasEntrada().slice(); if(r) n[i]=nova; else n.push(nova);
+    await setDoc(dref('meta','geral'),{entradaRegras:n},{merge:true}); closeModal(); toast('Regra salva.');
+  });
+}
+document.getElementById('btnNovaRegra').addEventListener('click',()=>openRegraModal(null));
+document.getElementById('btnConferirTopo').addEventListener('click',openEntradaModal);
+
 /* ---------- IA: padrões e análise do histórico ---------- */
 function modaDe(arr){ const m=new Map(); arr.filter(Boolean).forEach(x=>m.set(x,(m.get(x)||0)+1)); const e=[...m.entries()].sort((a,b)=>b[1]-a[1])[0]; return e?e[0]:''; }
 function renderConfigIA(){
@@ -2702,6 +2874,7 @@ function initInicio(){
       <button class="ac ac-r" id="acRec"><b>+</b>Receita</button></div>
     <div class="acoes-lbl">toque no microfone e fale: “gastei 40 no mercado no débito”</div>
     <div id="instBanner"></div>
+    <div id="entradaAviso"></div>
     <div class="sec"><h3>Seu plano</h3><div id="planoInicio"></div></div>
     <div class="sec reveal"><h3>Radar de vencimentos</h3><div class="radar" id="radar"></div></div>
     <div class="sec reveal"><h3>Mês em números</h3><div class="chips" id="chips"></div></div>
@@ -2924,7 +3097,7 @@ renderInstalar();
 function acaoURL(){
   const a=new URLSearchParams(location.search).get('acao'); if(!a) return;
   history.replaceState(null,'',location.pathname);
-  if(a==='despesa') openDespesaModal(null,todayKey()); else if(a==='receita') openReceitaModal(null); else if(a==='voz') openIAModal();
+  if(a==='despesa') openDespesaModal(null,todayKey()); else if(a==='receita') openReceitaModal(null); else if(a==='voz') openIAModal(); else if(a==='conferir') openEntradaModal();
 }
 
 openMonths.add(todayKey());

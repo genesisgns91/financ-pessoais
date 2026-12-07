@@ -42,6 +42,7 @@
         <p>Controle financeiro pessoal</p>
       </div>
     </div>
+    <button class="btn btn-ghost btn-sm btn-conferir" id="btnConferirTopo" title="Lançamentos para conferir">📥 A conferir <span class="badge-n" id="entradaBadge" style="display:none"></span></button>
     <div class="balance-pill">
       <span class="lbl">Saldo real</span>
       <span class="val mono" id="saldoTotalDisplay">R$ 0,00</span>
@@ -304,6 +305,7 @@
       <button data-cfg="classes">Classes</button>
       <button data-cfg="formas">Formas de pagamento</button>
       <button data-cfg="plano">Planejamento</button>
+      <button data-cfg="entrada">Entrada automática</button>
       <button data-cfg="ia">IA e padrões</button>
       <button data-cfg="dados">Backup e conta</button>
     </div>
@@ -331,6 +333,12 @@
       <div class="card-title">🧭 Planejamento</div>
       <div class="dash-hint">Ajusta a conta do "pode gastar" no Início e no Dashboard.</div>
       <div id="cfgPlanoBody"></div>
+    </div>
+    <div class="card cfg-view" id="cfg-entrada" style="display:none;">
+      <div class="row-between"><div class="card-title" style="margin:0;">📥 Entrada automática</div>
+        <button class="btn btn-primary btn-sm" id="btnNovaRegra">+ Regra</button></div>
+      <div class="dash-hint">Regras para reconhecer textos de notificações, SMS e e-mails de cada banco ou app. Quando o texto contém o que você indicar, o lançamento já chega na caixa "A conferir" com a conta ou o cartão certo.</div>
+      <div id="cfgEntradaBody" style="margin-top:12px;"></div>
     </div>
     <div class="card cfg-view" id="cfg-ia" style="display:none;">
       <div class="card-title">🧠 IA — padrões e perfil de gastos</div>

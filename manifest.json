@@ -21,6 +21,7 @@
   "shortcuts": [
     { "name": "Nova despesa", "short_name": "Despesa", "url": "./?acao=despesa", "icons": [{ "src": "icon-192.png", "sizes": "192x192" }] },
     { "name": "Falar um gasto", "short_name": "Falar", "url": "./?acao=voz", "icons": [{ "src": "icon-192.png", "sizes": "192x192" }] },
-    { "name": "Nova receita", "short_name": "Receita", "url": "./?acao=receita", "icons": [{ "src": "icon-192.png", "sizes": "192x192" }] }
+    { "name": "Nova receita", "short_name": "Receita", "url": "./?acao=receita", "icons": [{ "src": "icon-192.png", "sizes": "192x192" }] },
+    { "name": "Lançamentos para conferir", "short_name": "Conferir", "url": "./?acao=conferir", "icons": [{ "src": "icon-192.png", "sizes": "192x192" }] }
   ]
 }

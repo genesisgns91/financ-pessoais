@@ -23,7 +23,7 @@ tools/dividir.mjs   Script usado uma vez para separar o index.html antigo em arq
 worker/             Worker opcional da Cloudflare que recebe notificações do celular (ver abaixo)
 ```
 
-Os CSS são carregados nessa ordem (tema.css por último), que é a mesma ordem em que estavam no arquivo original.
+Os CSS são carregados nessa ordem; os três primeiros mantêm a ordem do arquivo original e o tema.css vem por último.
 Ao adicionar estilos, coloque-os no fim de `css/acabamento.css` (ou crie um novo arquivo e
 inclua-o no `index.html` **e** no `sw.js`).
 

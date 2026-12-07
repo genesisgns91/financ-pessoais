@@ -1,0 +1,23 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Cada pessoa só lê e grava a própria pasta: users/{uid}/...
+    match /users/{uid} {
+      allow read, write: if request.auth != null && request.auth.uid == uid;
+      match /{document=**} {
+        allow read, write: if request.auth != null && request.auth.uid == uid;
+      }
+    }
+
+    // TEMPORÁRIO (só durante a migração): leitura dos dados antigos na raiz,
+    // liberada apenas para o dono. Troque COLE_SEU_UID_AQUI pelo seu UID
+    // (Firebase Console > Authentication > Users > coluna "UID do usuário").
+    // Depois de conferir que tudo foi migrado, apague este bloco inteiro.
+    match /{colecao}/{id} {
+      allow read: if colecao != 'users'
+                  && request.auth != null
+                  && request.auth.uid == 'COLE_SEU_UID_AQUI';
+    }
+  }
+}

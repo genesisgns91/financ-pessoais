@@ -2,7 +2,7 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/fireba
 import { getAuth, GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRedirectResult, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import {
   initializeFirestore, getDocs, writeBatch, persistentLocalCache, persistentMultipleTabManager, collection, doc, addDoc, updateDoc, deleteDoc,
-  onSnapshot, setDoc, getDoc
+  onSnapshot, setDoc, getDoc, getDocFromServer, getDocsFromServer
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
  
 const firebaseConfig = {
@@ -16,6 +16,11 @@ const firebaseConfig = {
 const app = initializeApp(firebaseConfig);
 const db = initializeFirestore(app,{localCache:persistentLocalCache({tabManager:persistentMultipleTabManager()})});
 const auth = getAuth(app);
+
+/* ---------- dados por usuário: tudo fica em users/{uid}/... ---------- */
+let uid = null;
+const col = (...p)=>collection(db,'users',uid,...p);
+const dref = (...p)=>doc(db,'users',uid,...p);
  
 /* ---------- estado em memória ---------- */
 const state = {
@@ -103,7 +108,7 @@ function netPrev(f){
 /* ---------- seed inicial ---------- */
 async function seedIfEmpty(){
   if(seeded) return;
-  const configRef = doc(db,'meta','geral');
+  const configRef = dref('meta','geral');
   const snap = await getDoc(configRef);
   if(!snap.exists()){
     await setDoc(configRef, { mesesRetroativos: [], seeded:true });
@@ -112,8 +117,8 @@ async function seedIfEmpty(){
   }
   seeded = true;
  
-  const catCol = collection(db,'categorias');
-  const catSnap = await getDoc(doc(db,'meta','catCheck')).catch(()=>null);
+  const catCol = col('categorias');
+  const catSnap = await getDoc(dref('meta','catCheck')).catch(()=>null);
   // só semeia se as coleções realmente estiverem vazias (checado via onSnapshot no primeiro load)
   setTimeout(async ()=>{
     if(state.categorias.length===0){
@@ -134,7 +139,7 @@ async function seedIfEmpty(){
         {nome:'Ocasional', recorrencia:'ocasional'},
         {nome:'Variável', recorrencia:'variavel'},
       ];
-      for(const t of tiposDefault) await addDoc(collection(db,'tipos'), t);
+      for(const t of tiposDefault) await addDoc(col('tipos'), t);
     }
     if(state.classes.length===0){
       const defaults = [
@@ -142,28 +147,28 @@ async function seedIfEmpty(){
         {nome:'Lazer', metaPercentual:30, cor:'#b98cff'},
         {nome:'Investimento', metaPercentual:20, cor:'#2fe0a8'},
       ];
-      for(const c of defaults) await addDoc(collection(db,'classes'), c);
+      for(const c of defaults) await addDoc(col('classes'), c);
     }
     if(state.formas.length===0){
-      for(const nome of ['Débito automático','Cartão de crédito','PIX','Boleto','Dinheiro']) await addDoc(collection(db,'formasPagamento'), {nome});
+      for(const nome of ['Débito automático','Cartão de crédito','PIX','Boleto','Dinheiro']) await addDoc(col('formasPagamento'), {nome});
     }
     if(state.contas.length===0){
-      await addDoc(collection(db,'contas'), {nome:'Conta Principal', cor:'#2fe0a8', icone:'🏦', saldoInicial:0});
+      await addDoc(col('contas'), {nome:'Conta Principal', cor:'#2fe0a8', icone:'🏦', saldoInicial:0});
     }
   }, 900);
 }
  
 /* ---------- listeners firestore ---------- */
 function listen(colName, stateKey, renderFn){
-  onSnapshot(collection(db,colName), snap=>{
+  onSnapshot(col(colName), snap=>{
     state[stateKey] = snap.docs.map(d=>({id:d.id, ...d.data()}));
     renderFn();
   }, err=>{ console.error(colName, err); toast('Erro ao carregar '+colName+'. Verifique as regras do Firestore.'); });
 }
  
 function startListeners(){
-onSnapshot(doc(db,'meta','ia'), snap=>{ state.ia = snap.exists()? snap.data() : {}; renderConfigIA(); });
-onSnapshot(doc(db,'meta','geral'), snap=>{
+onSnapshot(dref('meta','ia'), snap=>{ state.ia = snap.exists()? snap.data() : {}; renderConfigIA(); });
+onSnapshot(dref('meta','geral'), snap=>{
   state.config = snap.exists()? snap.data() : {mesesRetroativos:[]};
   renderDespesas();
   renderDashboards();
@@ -285,7 +290,7 @@ function renderDespesas(){
       e.stopPropagation();
       const id = el.dataset.toggleStatus;
       const d = byId(state.despesas, id);
-      await updateDoc(doc(db,'despesas',id), { pago: !d.pago });
+      await updateDoc(dref('despesas',id), { pago: !d.pago });
     });
   });
   container.querySelectorAll('[data-edit-despesa]').forEach(el=>{
@@ -306,11 +311,11 @@ function renderDespesas(){
         if(todas){
           const serie = state.despesas.filter(x=>x.parcelamentoId===d.parcelamentoId);
           if(confirm(`Excluir as ${serie.length} parcelas desta compra?`)){
-            for(const item of serie) await deleteDoc(doc(db,'despesas', item.id));
+            for(const item of serie) await deleteDoc(dref('despesas', item.id));
             toast('Parcelas excluídas.');
           }
         } else if(confirm('Excluir apenas esta parcela?')){
-          await deleteDoc(doc(db,'despesas', d.id));
+          await deleteDoc(dref('despesas', d.id));
           toast('Parcela excluída.');
         }
       } else if(d && d.recorrenciaId){
@@ -318,15 +323,15 @@ function renderDespesas(){
         if(futuras){
           const serie = state.despesas.filter(x=>x.recorrenciaId===d.recorrenciaId && monthOrder(x.mes)>=monthOrder(d.mes));
           if(confirm(`Excluir ${serie.length} lançamento${serie.length!==1?'s':''} (este mês e os futuros)?`)){
-            for(const item of serie) await deleteDoc(doc(db,'despesas', item.id));
+            for(const item of serie) await deleteDoc(dref('despesas', item.id));
             toast('Recorrência futura excluída.');
           }
         } else if(confirm('Excluir apenas este mês?')){
-          await deleteDoc(doc(db,'despesas', d.id));
+          await deleteDoc(dref('despesas', d.id));
           toast('Despesa excluída.');
         }
       } else if(confirm('Excluir esta despesa?')){
-        await deleteDoc(doc(db,'despesas', el.dataset.delDespesa));
+        await deleteDoc(dref('despesas', el.dataset.delDespesa));
         toast('Despesa excluída.');
       }
     });
@@ -345,7 +350,7 @@ function renderDespesas(){
       const itens = state.despesas.filter(d=>d.cartaoId===cartaoId && d.mes===mes);
       const todasPagas = itens.length>0 && itens.every(d=>d.pago);
       const novoStatus = !todasPagas;
-      await Promise.all(itens.map(d=>updateDoc(doc(db,'despesas', d.id), { pago: novoStatus })));
+      await Promise.all(itens.map(d=>updateDoc(dref('despesas', d.id), { pago: novoStatus })));
       toast(novoStatus ? 'Fatura marcada como paga.' : 'Fatura marcada como pendente.');
     });
   });
@@ -896,13 +901,13 @@ function renderReceitas(){
     el.addEventListener('click',(e)=>{ e.stopPropagation(); openReceitaModal(el.dataset.editReceita); });
   });
   container.querySelectorAll('[data-toggle-receita]').forEach(el=>{
-    el.addEventListener('click', async (e)=>{ e.stopPropagation(); const r=byId(state.receitas, el.dataset.toggleReceita); await updateDoc(doc(db,'receitas',r.id),{recebido:!receitaRecebida(r)}); });
+    el.addEventListener('click', async (e)=>{ e.stopPropagation(); const r=byId(state.receitas, el.dataset.toggleReceita); await updateDoc(dref('receitas',r.id),{recebido:!receitaRecebida(r)}); });
   });
   container.querySelectorAll('[data-del-receita]').forEach(el=>{
     el.addEventListener('click', async (e)=>{
       e.stopPropagation();
       if(confirm('Excluir esta receita?')){
-        await deleteDoc(doc(db,'receitas', el.dataset.delReceita));
+        await deleteDoc(dref('receitas', el.dataset.delReceita));
         toast('Receita excluída.');
       }
     });
@@ -936,7 +941,7 @@ function renderContas(){
   container.querySelectorAll('[data-del-conta]').forEach(el=>{
     el.addEventListener('click', async ()=>{
       if(confirm('Excluir esta conta? Despesas e receitas vinculadas a ela não serão excluídas.')){
-        await deleteDoc(doc(db,'contas', el.dataset.delConta));
+        await deleteDoc(dref('contas', el.dataset.delConta));
         toast('Conta excluída.');
       }
     });
@@ -1003,7 +1008,7 @@ function renderCartoes(){
   container.querySelectorAll('[data-del-cartao]').forEach(el=>{
     el.addEventListener('click', async ()=>{
       if(confirm('Excluir este cartão? As despesas já lançadas nele não serão excluídas.')){
-        await deleteDoc(doc(db,'cartoes', el.dataset.delCartao));
+        await deleteDoc(dref('cartoes', el.dataset.delCartao));
         toast('Cartão excluído.');
       }
     });
@@ -1034,7 +1039,7 @@ function openCartaoModal(id){
   document.getElementById('mClose').addEventListener('click', closeModal);
   document.getElementById('mCancel').addEventListener('click', closeModal);
   if(c) document.getElementById('mDelete').addEventListener('click', async ()=>{
-    if(confirm('Excluir este cartão?')){ await deleteDoc(doc(db,'cartoes', id)); closeModal(); }
+    if(confirm('Excluir este cartão?')){ await deleteDoc(dref('cartoes', id)); closeModal(); }
   });
   document.getElementById('mSave').addEventListener('click', async ()=>{
     const nome = document.getElementById('fNome').value.trim();
@@ -1048,8 +1053,8 @@ function openCartaoModal(id){
       diaFechamento: Number(document.getElementById('fFechamento').value)||null,
       diaVencimento: Number(document.getElementById('fVencimento').value)||null,
     };
-    if(c) await updateDoc(doc(db,'cartoes', id), payload);
-    else await addDoc(collection(db,'cartoes'), payload);
+    if(c) await updateDoc(dref('cartoes', id), payload);
+    else await addDoc(col('cartoes'), payload);
     closeModal(); toast('Cartão salvo.');
   });
 }
@@ -1077,7 +1082,7 @@ function renderConfigCategorias(){
  
   container.querySelectorAll('[data-edit-cat]').forEach(el=>el.addEventListener('click',()=>openCategoriaModal(el.dataset.editCat)));
   container.querySelectorAll('[data-del-cat]').forEach(el=>el.addEventListener('click', async ()=>{
-    if(confirm('Excluir esta categoria?')){ await deleteDoc(doc(db,'categorias', el.dataset.delCat)); }
+    if(confirm('Excluir esta categoria?')){ await deleteDoc(dref('categorias', el.dataset.delCat)); }
   }));
   container.querySelectorAll('[data-add-sub]').forEach(el=>el.addEventListener('click', async ()=>{
     const catId = el.dataset.addSub;
@@ -1086,14 +1091,14 @@ function renderConfigCategorias(){
     if(!val) return;
     const cat = byId(state.categorias, catId);
     const novasSubs = [...(cat.subcategorias||[]), val];
-    await updateDoc(doc(db,'categorias', catId), { subcategorias: novasSubs });
+    await updateDoc(dref('categorias', catId), { subcategorias: novasSubs });
     input.value='';
   }));
   container.querySelectorAll('[data-del-sub]').forEach(el=>el.addEventListener('click', async ()=>{
     const [catId, sub] = el.dataset.delSub.split('|');
     const cat = byId(state.categorias, catId);
     const novasSubs = (cat.subcategorias||[]).filter(s=>s!==sub);
-    await updateDoc(doc(db,'categorias', catId), { subcategorias: novasSubs });
+    await updateDoc(dref('categorias', catId), { subcategorias: novasSubs });
   }));
 }
  
@@ -1109,7 +1114,7 @@ function renderConfigTipos(){
     </div>`).join('') || '<div class="empty-msg">Nenhum tipo cadastrado.</div>';
   container.querySelectorAll('[data-edit-tipo]').forEach(el=>el.addEventListener('click',()=>openTipoModal(el.dataset.editTipo)));
   container.querySelectorAll('[data-del-tipo]').forEach(el=>el.addEventListener('click', async ()=>{
-    if(confirm('Excluir este tipo?')) await deleteDoc(doc(db,'tipos', el.dataset.delTipo));
+    if(confirm('Excluir este tipo?')) await deleteDoc(dref('tipos', el.dataset.delTipo));
   }));
 }
  
@@ -1140,14 +1145,14 @@ function openTipoModal(id){
   document.getElementById('mClose').addEventListener('click', closeModal);
   document.getElementById('mCancel').addEventListener('click', closeModal);
   if(t) document.getElementById('mDelete').addEventListener('click', async ()=>{
-    if(confirm('Excluir este tipo?')){ await deleteDoc(doc(db,'tipos', id)); closeModal(); }
+    if(confirm('Excluir este tipo?')){ await deleteDoc(dref('tipos', id)); closeModal(); }
   });
   document.getElementById('mSave').addEventListener('click', async ()=>{
     const nome = document.getElementById('fNome').value.trim();
     if(!nome){ toast('Informe o nome.'); return; }
     const payload = { nome, recorrencia: recSel.value };
-    if(t) await updateDoc(doc(db,'tipos', id), payload);
-    else await addDoc(collection(db,'tipos'), payload);
+    if(t) await updateDoc(dref('tipos', id), payload);
+    else await addDoc(col('tipos'), payload);
     closeModal(); toast('Tipo salvo.');
   });
 }
@@ -1166,7 +1171,7 @@ function renderConfigClasses(){
     </div></div>`).join('')}` || '<div class="empty-msg">Nenhuma classe cadastrada.</div>';
   container.querySelectorAll('[data-edit-classe]').forEach(el=>el.addEventListener('click',()=>openClasseModal(el.dataset.editClasse)));
   container.querySelectorAll('[data-del-classe]').forEach(el=>el.addEventListener('click', async ()=>{
-    if(confirm('Excluir esta classe?')) await deleteDoc(doc(db,'classes', el.dataset.delClasse));
+    if(confirm('Excluir esta classe?')) await deleteDoc(dref('classes', el.dataset.delClasse));
   }));
 }
  
@@ -1180,7 +1185,7 @@ function renderConfigFormas(){
     </div></div>`).join('') || '<div class="empty-msg">Nenhuma forma de pagamento cadastrada.</div>';
   container.querySelectorAll('[data-edit-forma]').forEach(el=>el.addEventListener('click',()=>openSimpleModal('formasPagamento', el.dataset.editForma, 'Forma de pagamento')));
   container.querySelectorAll('[data-del-forma]').forEach(el=>el.addEventListener('click', async ()=>{
-    if(confirm('Excluir esta forma de pagamento?')) await deleteDoc(doc(db,'formasPagamento', el.dataset.delForma));
+    if(confirm('Excluir esta forma de pagamento?')) await deleteDoc(dref('formasPagamento', el.dataset.delForma));
   }));
 }
  
@@ -1368,7 +1373,7 @@ function openDespesaModal(id, defaultMes){
   if(tipoSel){ tipoSel.addEventListener('change', updateTipoRecorrenciaUI); updateTipoRecorrenciaUI(); }
  
   if(d) document.getElementById('mDelete').addEventListener('click', async ()=>{
-    if(confirm('Excluir esta despesa?')){ await deleteDoc(doc(db,'despesas', id)); closeModal(); }
+    if(confirm('Excluir esta despesa?')){ await deleteDoc(dref('despesas', id)); closeModal(); }
   });
   document.getElementById('mSave').addEventListener('click', async ()=>{
     const pagarCom = document.getElementById('fPagarCom').value;
@@ -1402,27 +1407,27 @@ function openDespesaModal(id, defaultMes){
         const aplicarTodas = confirm('Esta despesa faz parte de uma compra parcelada.\n\nOK = aplicar esta alteração em TODAS as parcelas desta compra\nCancelar = aplicar somente nesta parcela');
         if(aplicarTodas){
           const serie = state.despesas.filter(x=>x.parcelamentoId===d.parcelamentoId);
-          await Promise.all(serie.map(item=>updateDoc(doc(db,'despesas', item.id), {
+          await Promise.all(serie.map(item=>updateDoc(dref('despesas', item.id), {
             ...camposComuns,
             descricao: `${base.descricao} (${item.parcelaAtual}/${item.parcelaTotal})`,
           })));
           toast(`Alteração aplicada em ${serie.length} parcelas.`);
         } else {
-          await updateDoc(doc(db,'despesas', id), { ...camposComuns, mes: mesInicial, pago });
+          await updateDoc(dref('despesas', id), { ...camposComuns, mes: mesInicial, pago });
           toast('Despesa salva.');
         }
       } else if(d.recorrenciaId){
         const aplicarFuturas = confirm('Esta despesa faz parte de uma recorrência mensal.\n\nOK = aplicar esta alteração neste mês e em todos os futuros da mesma recorrência\nCancelar = aplicar somente neste mês');
         if(aplicarFuturas){
           const serie = state.despesas.filter(x=>x.recorrenciaId===d.recorrenciaId && monthOrder(x.mes)>=monthOrder(d.mes));
-          await Promise.all(serie.map(item=>updateDoc(doc(db,'despesas', item.id), camposComuns)));
+          await Promise.all(serie.map(item=>updateDoc(dref('despesas', item.id), camposComuns)));
           toast(`Alteração aplicada em ${serie.length} lançamento${serie.length!==1?'s':''}.`);
         } else {
-          await updateDoc(doc(db,'despesas', id), { ...camposComuns, mes: mesInicial, pago });
+          await updateDoc(dref('despesas', id), { ...camposComuns, mes: mesInicial, pago });
           toast('Despesa salva.');
         }
       } else {
-        await updateDoc(doc(db,'despesas', id), { ...base, valor: valorInformado, mes: mesInicial, pago });
+        await updateDoc(dref('despesas', id), { ...base, valor: valorInformado, mes: mesInicial, pago });
         toast('Despesa salva.');
       }
       closeModal(); return;
@@ -1441,7 +1446,7 @@ function openDespesaModal(id, defaultMes){
       for(let i=0;i<restantes;i++){
         const m = addMonths(mesInicial, i);
         const numero = parcelaAtualNum + i;
-        criacoes.push(addDoc(collection(db,'despesas'), {
+        criacoes.push(addDoc(col('despesas'), {
           ...base,
           descricao: `${base.descricao} (${numero}/${totalParcelas})`,
           valor: valorInformado,
@@ -1458,13 +1463,13 @@ function openDespesaModal(id, defaultMes){
       const deveRepetir = (rec==='fixo' || rec==='variavel_mensal') && repetirAuto && repetirAuto.checked;
  
       if(!deveRepetir){
-        await addDoc(collection(db,'despesas'), { ...base, valor: valorInformado, mes: mesInicial, pago });
+        await addDoc(col('despesas'), { ...base, valor: valorInformado, mes: mesInicial, pago });
       } else {
         const recorrenciaId = genId();
         const criacoes = [];
         for(let i=0;i<MESES_AUTOFILL;i++){
           const m = addMonths(mesInicial, i);
-          criacoes.push(addDoc(collection(db,'despesas'), {
+          criacoes.push(addDoc(col('despesas'), {
             ...base,
             valor: valorInformado,
             mes: m,
@@ -1486,7 +1491,7 @@ async function anteciparParcela(despesaId, mesDestino, adiada){
   const d = byId(state.despesas, despesaId);
   if(!d) return;
   const mesOriginal = d.mesOriginal || d.mes;
-  await updateDoc(doc(db,'despesas', d.id), {
+  await updateDoc(dref('despesas', d.id), {
     mes: mesDestino,
     mesOriginal,
     antecipada: !adiada, adiada: !!adiada,
@@ -1556,7 +1561,7 @@ function openReceitaModal(id){
   document.getElementById('mClose').addEventListener('click', closeModal);
   document.getElementById('mCancel').addEventListener('click', closeModal);
   if(r) document.getElementById('mDelete').addEventListener('click', async ()=>{
-    if(confirm('Excluir esta receita?')){ await deleteDoc(doc(db,'receitas', id)); closeModal(); }
+    if(confirm('Excluir esta receita?')){ await deleteDoc(dref('receitas', id)); closeModal(); }
   });
   document.getElementById('mSave').addEventListener('click', async ()=>{
     const payload = {
@@ -1567,9 +1572,9 @@ function openReceitaModal(id){
     };
     if(!payload.descricao || !payload.valor){ toast('Preencha descrição e valor.'); return; }
     payload.recebido = document.getElementById('fRecebido').checked;
-    if(r) await updateDoc(doc(db,'receitas', id), payload);
+    if(r) await updateDoc(dref('receitas', id), payload);
     else{ const n=Math.max(1,Number(document.getElementById('fRepetir').value)||1);
-      await Promise.all(Array.from({length:n},(_,i)=>addDoc(collection(db,'receitas'), {...payload, mes:addMonths(payload.mes,i), recebido: i===0?payload.recebido:false}))); }
+      await Promise.all(Array.from({length:n},(_,i)=>addDoc(col('receitas'), {...payload, mes:addMonths(payload.mes,i), recebido: i===0?payload.recebido:false}))); }
     closeModal(); toast('Receita salva.');
   });
 }
@@ -1595,7 +1600,7 @@ function openContaModal(id){
   document.getElementById('mClose').addEventListener('click', closeModal);
   document.getElementById('mCancel').addEventListener('click', closeModal);
   if(c) document.getElementById('mDelete').addEventListener('click', async ()=>{
-    if(confirm('Excluir esta conta?')){ await deleteDoc(doc(db,'contas', id)); closeModal(); }
+    if(confirm('Excluir esta conta?')){ await deleteDoc(dref('contas', id)); closeModal(); }
   });
   document.getElementById('mSave').addEventListener('click', async ()=>{
     const payload = {
@@ -1605,8 +1610,8 @@ function openContaModal(id){
       saldoInicial: Number(document.getElementById('fSaldo').value)||0,
     };
     if(!payload.nome){ toast('Informe o nome da conta.'); return; }
-    if(c) await updateDoc(doc(db,'contas', id), payload);
-    else await addDoc(collection(db,'contas'), payload);
+    if(c) await updateDoc(dref('contas', id), payload);
+    else await addDoc(col('contas'), payload);
     closeModal(); toast('Conta salva.');
   });
 }
@@ -1632,14 +1637,14 @@ function openCategoriaModal(id){
   document.getElementById('mClose').addEventListener('click', closeModal);
   document.getElementById('mCancel').addEventListener('click', closeModal);
   if(c) document.getElementById('mDelete').addEventListener('click', async ()=>{
-    if(confirm('Excluir esta categoria?')){ await deleteDoc(doc(db,'categorias', id)); closeModal(); }
+    if(confirm('Excluir esta categoria?')){ await deleteDoc(dref('categorias', id)); closeModal(); }
   });
   document.getElementById('mSave').addEventListener('click', async ()=>{
     const nome = document.getElementById('fNome').value.trim();
     if(!nome){ toast('Informe o nome.'); return; }
     const payload = { nome, icone: document.getElementById('fIcone').value, cor: document.getElementById('fCor').value, orcamento: Number(document.getElementById('fOrc').value)||0 };
-    if(c) await updateDoc(doc(db,'categorias', id), payload);
-    else await addDoc(collection(db,'categorias'), {...payload, subcategorias:[]});
+    if(c) await updateDoc(dref('categorias', id), payload);
+    else await addDoc(col('categorias'), {...payload, subcategorias:[]});
     closeModal(); toast('Categoria salva.');
   });
 }
@@ -1663,14 +1668,14 @@ function openClasseModal(id){
   document.getElementById('mClose').addEventListener('click', closeModal);
   document.getElementById('mCancel').addEventListener('click', closeModal);
   if(c) document.getElementById('mDelete').addEventListener('click', async ()=>{
-    if(confirm('Excluir esta classe?')){ await deleteDoc(doc(db,'classes', id)); closeModal(); }
+    if(confirm('Excluir esta classe?')){ await deleteDoc(dref('classes', id)); closeModal(); }
   });
   document.getElementById('mSave').addEventListener('click', async ()=>{
     const nome = document.getElementById('fNome').value.trim();
     if(!nome){ toast('Informe o nome.'); return; }
     const payload = { nome, metaPercentual:Number(document.getElementById('fMeta').value)||0, cor: document.getElementById('fCor').value };
-    if(c) await updateDoc(doc(db,'classes', id), payload);
-    else await addDoc(collection(db,'classes'), payload);
+    if(c) await updateDoc(dref('classes', id), payload);
+    else await addDoc(col('classes'), payload);
     closeModal(); toast('Classe salva.');
   });
 }
@@ -1691,13 +1696,13 @@ function openSimpleModal(colName, id, label){
   document.getElementById('mClose').addEventListener('click', closeModal);
   document.getElementById('mCancel').addEventListener('click', closeModal);
   if(item) document.getElementById('mDelete').addEventListener('click', async ()=>{
-    if(confirm('Excluir?')){ await deleteDoc(doc(db,colName, id)); closeModal(); }
+    if(confirm('Excluir?')){ await deleteDoc(dref(colName, id)); closeModal(); }
   });
   document.getElementById('mSave').addEventListener('click', async ()=>{
     const nome = document.getElementById('fNome').value.trim();
     if(!nome){ toast('Informe o nome.'); return; }
-    if(item) await updateDoc(doc(db,colName, id), {nome});
-    else await addDoc(collection(db,colName), {nome});
+    if(item) await updateDoc(dref(colName, id), {nome});
+    else await addDoc(col(colName), {nome});
     closeModal(); toast('Salvo.');
   });
 }
@@ -1719,7 +1724,7 @@ function openMesRetroModal(){
     if(!mes){ closeModal(); return; }
     const atual = state.config.mesesRetroativos || [];
     if(!atual.includes(mes)){
-      await setDoc(doc(db,'meta','geral'), { mesesRetroativos:[...atual, mes] }, {merge:true});
+      await setDoc(dref('meta','geral'), { mesesRetroativos:[...atual, mes] }, {merge:true});
     }
     openMonths.add(mes);
     closeModal(); toast('Mês adicionado.');
@@ -1838,10 +1843,49 @@ function renderParcelamentos(){
 
 /* ---------- Login, backup ---------- */
 let started=false;
+/* Migração única: copia os dados antigos (coleções na raiz) para users/{uid}, mantendo os IDs.
+   Os dados da raiz NÃO são apagados aqui; ficam como cópia até o dono conferir. */
+const COLS_RAIZ=['categorias','tipos','classes','formasPagamento','contas','cartoes','despesas','receitas','transferencias','metas','meta'];
+async function migrarDadosRaiz(){
+  const marca=doc(db,'users',uid);
+  let m=null;
+  try{ m=await getDocFromServer(marca); }
+  catch(e){ const c=await getDoc(marca).catch(()=>null); if(c&&c.exists()&&c.data().migracaoRaiz) return true; throw e; }
+  if(m.exists()&&m.data().migracaoRaiz) return true;
+  let total=0, b=writeBatch(db), n=0;
+  for(const nome of COLS_RAIZ){
+    let snap;
+    try{ snap=await getDocsFromServer(collection(db,nome)); }
+    catch(e){ if(e.code==='permission-denied') continue; throw e; } // sem acesso à raiz = nada a migrar para esta conta
+    for(const d of snap.docs){
+      b.set(doc(db,'users',uid,nome,d.id), d.data()); total++;
+      if(++n%400===0){ await b.commit(); b=writeBatch(db); }
+    }
+  }
+  b.set(marca,{migracaoRaiz:Date.now(), docsMigrados:total},{merge:true});
+  await b.commit();
+  if(total) toast(`Seus dados foram movidos para a sua área protegida (${total} registros).`);
+  return true;
+}
+let migrando=false;
+async function iniciarDados(){
+  if(started||migrando) return;
+  migrando=true;
+  try{ await migrarDadosRaiz(); started=true; startListeners(); }
+  catch(e){
+    console.error('migração', e);
+    toast('Não foi possível preparar seus dados ('+(e.code||'erro')+'). Verifique a conexão; vou tentar de novo.');
+    setTimeout(()=>{ if(uid) iniciarDados(); }, 15000);
+  }
+  finally{ migrando=false; }
+}
+addEventListener('online',()=>{ if(uid&&!started) iniciarDados(); });
 onAuthStateChanged(auth,u=>{
   document.getElementById('loginGate').style.display=u?'none':'flex';
   splashPronto('auth'); if(!u) splashPronto('dados'); else { setSpTag('Sincronizando seus dados…'); setTimeout(acaoURL,2700); }
-  if(u&&!started){ started=true; startListeners(); }
+  if(u&&uid&&u.uid!==uid){ location.reload(); return; }
+  uid=u?u.uid:null;
+  if(u) iniciarDados();
 });
 getRedirectResult(auth).catch(()=>{});
 document.getElementById('btnLogin').addEventListener('click',async()=>{
@@ -1851,22 +1895,38 @@ document.getElementById('btnLogin').addEventListener('click',async()=>{
     else if(!['auth/popup-closed-by-user','auth/cancelled-popup-request'].includes(e.code)) toast('Falha no login: '+e.code); }
 });
 document.getElementById('btnLogout').addEventListener('click',()=>{ if(confirm('Sair da conta?')) signOut(auth).then(()=>location.reload()); });
-const COLS={categorias:'categorias',tipos:'tipos',classes:'classes',contas:'contas',formas:'formasPagamento',cartoes:'cartoes',despesas:'despesas',receitas:'receitas'};
+const COLS={categorias:'categorias',tipos:'tipos',classes:'classes',contas:'contas',formas:'formasPagamento',cartoes:'cartoes',despesas:'despesas',receitas:'receitas',transferencias:'transferencias',metas:'metas'};
+const BACKUP_VERSAO=2;
 document.getElementById('btnExport').addEventListener('click',()=>{
-  const data=Object.fromEntries(Object.keys(COLS).map(k=>[k,state[k]]));
+  const data={versao:BACKUP_VERSAO, exportadoEm:new Date().toISOString(), ...Object.fromEntries(Object.keys(COLS).map(k=>[k,state[k]||[]])),
+    ia:state.ia||{}, config:{mesesRetroativos:state.config?.mesesRetroativos||[]}};
   const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([JSON.stringify(data,null,1)],{type:'application/json'}));
   a.download='cofre-backup-'+todayKey()+'.json'; a.click(); toast('Backup exportado.');
 });
 document.getElementById('btnImport').addEventListener('click',()=>document.getElementById('fileImport').click());
 document.getElementById('fileImport').addEventListener('change',async e=>{
   const f=e.target.files[0]; if(!f) return;
-  try{
-    const data=JSON.parse(await f.text());
-    if(!confirm('Importar este backup? Registros com o mesmo ID serão sobrescritos.')) return;
-    for(const [k,col] of Object.entries(COLS)) await Promise.all((data[k]||[]).map(({id,...rest})=>setDoc(doc(db,col,id),rest)));
-    toast('Backup importado.');
-  }catch(err){ toast('Arquivo inválido.'); }
+  let data;
+  try{ data=JSON.parse(await f.text()); if(!data||typeof data!=='object'||Array.isArray(data)) throw 0; }
+  catch(err){ toast('Arquivo inválido.'); e.target.value=''; return; }
   e.target.value='';
+  if(!confirm('Importar este backup? Registros com o mesmo ID serão sobrescritos.')) return;
+  try{
+    let b=writeBatch(db), n=0, total=0;
+    const gravar=async(ref,val,opts)=>{ opts?b.set(ref,val,opts):b.set(ref,val); total++; if(++n>=400){ await b.commit(); b=writeBatch(db); n=0; } };
+    for(const [k,nomeCol] of Object.entries(COLS)){
+      if(!Array.isArray(data[k])) continue;
+      for(const {id,...rest} of data[k]) if(id) await gravar(dref(nomeCol,String(id)),rest);
+    }
+    if(data.ia && typeof data.ia==='object' && Object.keys(data.ia).length) await gravar(dref('meta','ia'),data.ia);
+    const retro=data.config?.mesesRetroativos;
+    if(Array.isArray(retro) && retro.length){
+      const unidos=[...new Set([...(state.config?.mesesRetroativos||[]),...retro])].sort();
+      await gravar(dref('meta','geral'),{mesesRetroativos:unidos,seeded:true},{merge:true});
+    }
+    if(n) await b.commit();
+    toast('Backup importado: '+total+' registros.');
+  }catch(err){ console.error(err); toast('Falha ao importar: '+(err.code||err.message||err)); }
 });
 
 /* ---------- Lançamento inteligente (IA via workers) ---------- */
@@ -2100,7 +2160,7 @@ function renderTransfMetas(){
   const nome=id=>esc((byId(state.contas,id)||{}).nome||'?');
   t.innerHTML=state.transferencias.slice().sort((a,b)=>(b.data||'').localeCompare(a.data||'')).slice(0,10).map(x=>
     `<div class="row-between" style="padding:6px 0;font-size:12.5px;"><span>${esc(x.data||'')} • ${nome(x.origemId)} → ${nome(x.destinoId)} ${esc(x.descricao||'')}</span><span class="mono">${fmt(x.valor)} <button class="btn btn-icon" data-del-transf="${x.id}" style="color:var(--rose)">${svgIcon('trash')}</button></span></div>`).join('')||'<div class="empty-msg">Nenhuma transferência.</div>';
-  t.querySelectorAll('[data-del-transf]').forEach(b=>b.addEventListener('click',async()=>{ if(confirm('Excluir transferência?')) await deleteDoc(doc(db,'transferencias',b.dataset.delTransf)); }));
+  t.querySelectorAll('[data-del-transf]').forEach(b=>b.addEventListener('click',async()=>{ if(confirm('Excluir transferência?')) await deleteDoc(dref('transferencias',b.dataset.delTransf)); }));
   m.innerHTML=state.metas.map(x=>{
     const alvo=Number(x.alvo||0), g=Number(x.guardado||0), pct=alvo?Math.min(g/alvo*100,100):0;
     const rest=x.prazo?Math.max(1,monthOrder(x.prazo)-monthOrder(todayKey())+1):0, mensal=rest?Math.max(0,alvo-g)/rest:0;
@@ -2110,10 +2170,10 @@ function renderTransfMetas(){
   }).join('')||'<div class="empty-msg">Nenhuma meta cadastrada.</div>';
   m.querySelectorAll('[data-aporte-meta]').forEach(b=>b.addEventListener('click',async()=>{
     const x=byId(state.metas,b.dataset.aporteMeta), v=Number(String(prompt('Valor do aporte (R$):')||'').replace(',','.'));
-    if(v>0) await updateDoc(doc(db,'metas',x.id),{guardado:round2(Number(x.guardado||0)+v)});
+    if(v>0) await updateDoc(dref('metas',x.id),{guardado:round2(Number(x.guardado||0)+v)});
   }));
   m.querySelectorAll('[data-edit-meta]').forEach(b=>b.addEventListener('click',()=>openMetaModal(b.dataset.editMeta)));
-  m.querySelectorAll('[data-del-meta]').forEach(b=>b.addEventListener('click',async()=>{ if(confirm('Excluir esta meta?')) await deleteDoc(doc(db,'metas',b.dataset.delMeta)); }));
+  m.querySelectorAll('[data-del-meta]').forEach(b=>b.addEventListener('click',async()=>{ if(confirm('Excluir esta meta?')) await deleteDoc(dref('metas',b.dataset.delMeta)); }));
 }
 function openTransfModal(){
   openModal(`<div class="modal-head"><h3>Transferir entre contas</h3><button class="btn btn-icon" id="mClose">${svgIcon('x')}</button></div>
@@ -2127,7 +2187,7 @@ function openTransfModal(){
   document.getElementById('mSave').addEventListener('click',async()=>{
     const p={origemId:document.getElementById('fOri').value,destinoId:document.getElementById('fDes').value,valor:Number(document.getElementById('fValor').value)||0,data:document.getElementById('fData').value,descricao:document.getElementById('fDesc').value.trim()};
     if(!p.valor||p.origemId===p.destinoId){ toast('Informe um valor e duas contas diferentes.'); return; }
-    await addDoc(collection(db,'transferencias'),p); closeModal(); toast('Transferência registrada.');
+    await addDoc(col('transferencias'),p); closeModal(); toast('Transferência registrada.');
   });
 }
 function openMetaModal(id){
@@ -2142,7 +2202,7 @@ function openMetaModal(id){
   document.getElementById('mSave').addEventListener('click',async()=>{
     const p={nome:document.getElementById('fNome').value.trim(),alvo:Number(document.getElementById('fAlvo').value)||0,guardado:Number(document.getElementById('fGuard').value)||0,prazo:document.getElementById('fPrazo').value||null};
     if(!p.nome||!p.alvo){ toast('Informe nome e valor alvo.'); return; }
-    if(m) await updateDoc(doc(db,'metas',id),p); else await addDoc(collection(db,'metas'),p);
+    if(m) await updateDoc(dref('metas',id),p); else await addDoc(col('metas'),p);
     closeModal(); toast('Meta salva.');
   });
 }
@@ -2199,23 +2259,23 @@ document.getElementById('btnIAAnalisar').addEventListener('click',async()=>{
 });
 document.getElementById('btnIASalvar').addEventListener('click',async()=>{
   const g=id=>document.getElementById(id);
-  await setDoc(doc(db,'meta','ia'),{regras:g('iaRegras').value.trim(),padroes:{pagarCom:g('iaPagarCom').value,contaDebito:g('iaContaDeb').value,cartaoCredito:g('iaCartaoCred').value},atualizadoEm:Date.now()});
+  await setDoc(dref('meta','ia'),{regras:g('iaRegras').value.trim(),padroes:{pagarCom:g('iaPagarCom').value,contaDebito:g('iaContaDeb').value,cartaoCredito:g('iaCartaoCred').value},atualizadoEm:Date.now()});
   toast('Padrões e regras da IA salvos.');
 });
 
 
 /* ---------- Zona de perigo: apagar tudo ---------- */
 async function apagarColecao(nome){
-  const snap=await getDocs(collection(db,nome)); let b=writeBatch(db), n=0;
+  const snap=await getDocs(col(nome)); let b=writeBatch(db), n=0;
   for(const d of snap.docs){ b.delete(d.ref); if(++n%400===0){ await b.commit(); b=writeBatch(db); } }
   if(n%400!==0) await b.commit();
 }
 async function executarLimpeza(manter){
   const lanc=['despesas','receitas','transferencias','metas'], cfg=['categorias','tipos','classes','formasPagamento','contas','cartoes'];
   for(const c of (manter?lanc:[...lanc,...cfg])) await apagarColecao(c);
-  await deleteDoc(doc(db,'meta','ia')).catch(()=>{});
-  if(manter) await setDoc(doc(db,'meta','geral'),{mesesRetroativos:[],seeded:true});
-  else await deleteDoc(doc(db,'meta','geral'));
+  await deleteDoc(dref('meta','ia')).catch(()=>{});
+  if(manter) await setDoc(dref('meta','geral'),{mesesRetroativos:[],seeded:true});
+  else await deleteDoc(dref('meta','geral'));
 }
 document.getElementById('btnLimparTudo').addEventListener('click',()=>{
   openModal(`<div class="modal-head"><h3>⚠️ Apagar todos os dados?</h3><button class="btn btn-icon" id="mClose">${svgIcon('x')}</button></div>
@@ -2397,9 +2457,9 @@ async function salvarLancamentoIA(l){
   const forma=cartao?(state.formas.find(f=>normalizar(f.nome).includes('credito'))||{}).id:l.formaPagamentoId;
   const base={descricao:l.descricao,categoriaId:l.categoriaId||null,subcategoria:l.subcategoria||'',tipoId:l.tipoId||null,classeId:l.classeId||null,essencialidade:l.essencialidade||null,contaId:pt==='conta'?pid:null,cartaoId:cartao?cartao.id:null,formaPagamentoId:forma||null,vencimento:cartao?(cartao.diaVencimento||null):null};
   const pago=m=>monthOrder(m)<monthOrder(hoje)||(m===hoje&&!cartao&&data<=hojeISO());
-  if(n===1) return addDoc(collection(db,'despesas'),{...base,valor:vp,mes:m0,pago:pago(m0)});
+  if(n===1) return addDoc(col('despesas'),{...base,valor:vp,mes:m0,pago:pago(m0)});
   const parc=genId();
-  return Promise.all(Array.from({length:n-at+1},(_,i)=>{ const m=addMonths(m0,i), k=at+i; return addDoc(collection(db,'despesas'),{...base,descricao:`${l.descricao} (${k}/${n})`,valor:vp,mes:m,pago:pago(m),parcelamentoId:parc,parcelaAtual:k,parcelaTotal:n}); }));
+  return Promise.all(Array.from({length:n-at+1},(_,i)=>{ const m=addMonths(m0,i), k=at+i; return addDoc(col('despesas'),{...base,descricao:`${l.descricao} (${k}/${n})`,valor:vp,mes:m,pago:pago(m),parcelamentoId:parc,parcelaAtual:k,parcelaTotal:n}); }));
 }
 function openRevisaoLote(lista){
   if(!lista.length){ toast('Nada para revisar.'); return; }

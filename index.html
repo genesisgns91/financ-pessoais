@@ -2884,22 +2884,38 @@ document.getElementById('btnLogin').addEventListener('click',async()=>{
     else if(!['auth/popup-closed-by-user','auth/cancelled-popup-request'].includes(e.code)) toast('Falha no login: '+e.code); }
 });
 document.getElementById('btnLogout').addEventListener('click',()=>{ if(confirm('Sair da conta?')) signOut(auth).then(()=>location.reload()); });
-const COLS={categorias:'categorias',tipos:'tipos',classes:'classes',contas:'contas',formas:'formasPagamento',cartoes:'cartoes',despesas:'despesas',receitas:'receitas'};
+const COLS={categorias:'categorias',tipos:'tipos',classes:'classes',contas:'contas',formas:'formasPagamento',cartoes:'cartoes',despesas:'despesas',receitas:'receitas',transferencias:'transferencias',metas:'metas'};
+const BACKUP_VERSAO=2;
 document.getElementById('btnExport').addEventListener('click',()=>{
-  const data=Object.fromEntries(Object.keys(COLS).map(k=>[k,state[k]]));
+  const data={versao:BACKUP_VERSAO, exportadoEm:new Date().toISOString(), ...Object.fromEntries(Object.keys(COLS).map(k=>[k,state[k]||[]])),
+    ia:state.ia||{}, config:{mesesRetroativos:state.config?.mesesRetroativos||[]}};
   const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([JSON.stringify(data,null,1)],{type:'application/json'}));
   a.download='cofre-backup-'+todayKey()+'.json'; a.click(); toast('Backup exportado.');
 });
 document.getElementById('btnImport').addEventListener('click',()=>document.getElementById('fileImport').click());
 document.getElementById('fileImport').addEventListener('change',async e=>{
   const f=e.target.files[0]; if(!f) return;
-  try{
-    const data=JSON.parse(await f.text());
-    if(!confirm('Importar este backup? Registros com o mesmo ID serão sobrescritos.')) return;
-    for(const [k,col] of Object.entries(COLS)) await Promise.all((data[k]||[]).map(({id,...rest})=>setDoc(doc(db,col,id),rest)));
-    toast('Backup importado.');
-  }catch(err){ toast('Arquivo inválido.'); }
+  let data;
+  try{ data=JSON.parse(await f.text()); if(!data||typeof data!=='object'||Array.isArray(data)) throw 0; }
+  catch(err){ toast('Arquivo inválido.'); e.target.value=''; return; }
   e.target.value='';
+  if(!confirm('Importar este backup? Registros com o mesmo ID serão sobrescritos.')) return;
+  try{
+    let b=writeBatch(db), n=0, total=0;
+    const gravar=async(ref,val,opts)=>{ opts?b.set(ref,val,opts):b.set(ref,val); total++; if(++n>=400){ await b.commit(); b=writeBatch(db); n=0; } };
+    for(const [k,col] of Object.entries(COLS)){
+      if(!Array.isArray(data[k])) continue;
+      for(const {id,...rest} of data[k]) if(id) await gravar(doc(db,col,String(id)),rest);
+    }
+    if(data.ia && typeof data.ia==='object' && Object.keys(data.ia).length) await gravar(doc(db,'meta','ia'),data.ia);
+    const retro=data.config?.mesesRetroativos;
+    if(Array.isArray(retro) && retro.length){
+      const unidos=[...new Set([...(state.config?.mesesRetroativos||[]),...retro])].sort();
+      await gravar(doc(db,'meta','geral'),{mesesRetroativos:unidos,seeded:true},{merge:true});
+    }
+    if(n) await b.commit();
+    toast('Backup importado: '+total+' registros.');
+  }catch(err){ console.error(err); toast('Falha ao importar: '+(err.code||err.message||err)); }
 });
 
 /* ---------- Lançamento inteligente (IA via workers) ---------- */

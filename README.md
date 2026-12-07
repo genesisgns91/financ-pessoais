@@ -63,7 +63,7 @@ o domínio precisa estar autorizado no Firebase (Authentication → Settings →
 
 1. Altere os arquivos.
 2. Rode `node tools/verificar.mjs` (precisa só do Node 18+).
-3. **Troque a versão do cache em `sw.js`** (`const C='cofre-v5'` → `cofre-v6` …). Sem isso, quem
+3. **Troque a versão do cache em `sw.js`** (`const C='cofre-v6'` → `cofre-v7` …). Sem isso, quem
    já instalou o app pode continuar vendo a versão antiga.
 4. Envie os arquivos para o repositório/hospedagem.
 

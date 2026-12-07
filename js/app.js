@@ -172,13 +172,14 @@ onSnapshot(dref('meta','geral'), snap=>{
   state.config = snap.exists()? snap.data() : {mesesRetroativos:[]};
   renderDespesas();
   renderDashboards();
+  renderSaldoTotal(); renderConfigPlano();
 });
  
 listen('categorias','categorias', ()=>{ renderDespesas(); renderConfigCategorias(); renderDashboards(); });
 listen('tipos','tipos', ()=>{ renderDespesas(); renderConfigTipos(); renderDashboards(); });
 listen('classes','classes', ()=>{ renderDespesas(); renderConfigClasses(); renderDashboards(); });
 listen('formasPagamento','formas', ()=>{ renderDespesas(); renderConfigFormas(); renderDashboards(); });
-listen('contas','contas', ()=>{ renderContas(); renderDespesas(); renderReceitas(); renderSaldoTotal(); renderCartoes(); renderDashboards(); });
+listen('contas','contas', ()=>{ renderConfigPlano(); renderContas(); renderDespesas(); renderReceitas(); renderSaldoTotal(); renderCartoes(); renderDashboards(); });
 listen('cartoes','cartoes', ()=>{ renderDespesas(); renderContas(); renderCartoes(); renderSaldoTotal(); renderDashboards(); });
 listen('despesas','despesas', ()=>{ splashPronto('dados'); renderDespesas(); renderContas(); renderSaldoTotal(); renderCartoes(); renderDashboards(); });
 listen('receitas','receitas', ()=>{ renderReceitas(); renderContas(); renderSaldoTotal(); renderDashboards(); });
@@ -1899,7 +1900,7 @@ const COLS={categorias:'categorias',tipos:'tipos',classes:'classes',contas:'cont
 const BACKUP_VERSAO=2;
 document.getElementById('btnExport').addEventListener('click',()=>{
   const data={versao:BACKUP_VERSAO, exportadoEm:new Date().toISOString(), ...Object.fromEntries(Object.keys(COLS).map(k=>[k,state[k]||[]])),
-    ia:state.ia||{}, config:{mesesRetroativos:state.config?.mesesRetroativos||[]}};
+    ia:state.ia||{}, config:{mesesRetroativos:state.config?.mesesRetroativos||[], plano:state.config?.plano||null}};
   const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([JSON.stringify(data,null,1)],{type:'application/json'}));
   a.download='cofre-backup-'+todayKey()+'.json'; a.click(); toast('Backup exportado.');
 });
@@ -1924,6 +1925,7 @@ document.getElementById('fileImport').addEventListener('change',async e=>{
       const unidos=[...new Set([...(state.config?.mesesRetroativos||[]),...retro])].sort();
       await gravar(dref('meta','geral'),{mesesRetroativos:unidos,seeded:true},{merge:true});
     }
+    if(data.config?.plano && typeof data.config.plano==='object') await gravar(dref('meta','geral'),{plano:data.config.plano},{merge:true});
     if(n) await b.commit();
     toast('Backup importado: '+total+' registros.');
   }catch(err){ console.error(err); toast('Falha ao importar: '+(err.code||err.message||err)); }
@@ -2621,13 +2623,47 @@ function renderInicio(){
 /* ---------- Plano: quanto posso gastar, dívidas, a receber ---------- */
 /* Tudo calculado a partir do que já está lançado (despesas, receitas, contas, cartões).
    Gastos do dia a dia que ainda não foram lançados não entram aqui. */
+/* Preferências do planejamento (Config → Planejamento), guardadas em meta/geral.plano */
+const PLANO_PADRAO={guardarMensal:0, guardarModo:'antes', estimarVariaveis:true, mesesMedia:3, contasReserva:[]};
+const cfgPlano=()=>({...PLANO_PADRAO,...(state.config?.plano||{})});
+/* Gasto do dia a dia = despesa avulsa (sem recorrência e sem parcelamento). A média por categoria
+   usa os últimos N meses fechados que tiveram algum lançamento. */
+const ehDiaADia=d=>!d.recorrenciaId&&!d.parcelamentoId;
+function mediasDiaADia(){
+  const c=cfgPlano(), hoje=todayKey(), ho=monthOrder(hoje), n=Math.max(1,Number(c.mesesMedia)||3);
+  const janela=Array.from({length:n},(_,i)=>addMonths(hoje,-(i+1)));
+  const comDados=janela.filter(m=>state.despesas.some(d=>d.mes===m)), base=comDados.length;
+  const medias=new Map();
+  if(!base) return {medias,base:0,n};
+  state.despesas.filter(d=>ehDiaADia(d)&&comDados.includes(d.mes)).forEach(d=>{ const k=d.categoriaId||''; medias.set(k,(medias.get(k)||0)+Number(d.valor||0)); });
+  for(const [k,v] of medias) medias.set(k,v/base);
+  return {medias,base,n};
+}
+/* quanto do dia a dia ainda deve acontecer no mês m (média − o que já foi lançado, por categoria) */
+function diaADiaRestante(m,md){
+  if(!cfgPlano().estimarVariaveis||!md.base) return {total:0,itens:[]};
+  const itens=[...md.medias.entries()].map(([cat,media])=>{
+    const lancado=state.despesas.filter(d=>d.mes===m&&ehDiaADia(d)&&(d.categoriaId||'')===cat).reduce((s,d)=>s+Number(d.valor||0),0);
+    return {cat,media,lancado,resta:Math.max(0,media-lancado)};
+  }).filter(x=>x.media>0.005).sort((a,b)=>b.media-a.media);
+  return {total:itens.reduce((s,x)=>s+x.resta,0),itens};
+}
 function calcPlano(){
   const hoje=todayKey(), ho=monthOrder(hoje), V=x=>Number(x.valor||0), S=(a,f)=>a.filter(f).reduce((s,x)=>s+V(x),0);
-  const saldo=state.contas.reduce((s,c)=>s+saldoConta(c.id),0);
+  const cfg=cfgPlano(), reserva=new Set(cfg.contasReserva||[]);
+  const saldoTotal=state.contas.reduce((s,c)=>s+saldoConta(c.id),0);
+  const saldoReserva=state.contas.filter(c=>reserva.has(c.id)).reduce((s,c)=>s+saldoConta(c.id),0);
+  const saldo=saldoTotal-saldoReserva;
   // até o fim deste mês (inclui o que ficou atrasado de meses anteriores)
   const aReceberMes=S(state.receitas,r=>!receitaRecebida(r)&&monthOrder(r.mes)<=ho);
   const aPagarMes=S(state.despesas,d=>!d.pago&&monthOrder(d.mes)<=ho);
-  const podeGastar=saldo+aReceberMes-aPagarMes;
+  const md=mediasDiaADia(), diaMes=diaADiaRestante(hoje,md);
+  // guardar: o que já foi transferido para contas de reserva neste mês conta como guardado
+  const guardadoMes=state.transferencias.filter(t=>reserva.has(t.destinoId)&&!reserva.has(t.origemId)&&String(t.data||'').startsWith(hoje)).reduce((s,t)=>s+V(t),0)
+    -state.transferencias.filter(t=>reserva.has(t.origemId)&&!reserva.has(t.destinoId)&&String(t.data||'').startsWith(hoje)).reduce((s,t)=>s+V(t),0);
+  const meta=Number(cfg.guardarMensal)||0, faltaGuardar=Math.max(0,meta-guardadoMes);
+  const separar=cfg.guardarModo==='antes'?faltaGuardar:0;
+  const podeGastar=saldo+aReceberMes-aPagarMes-diaMes.total-separar;
   const d=new Date(), ult=new Date(d.getFullYear(),d.getMonth()+1,0).getDate(), dias=ult-d.getDate()+1;
   // dívidas: cartão (compras já feitas; recorrências futuras no cartão não contam) + parcelados fora do cartão
   const abertas=state.despesas.filter(x=>!x.pago);
@@ -2639,10 +2675,11 @@ function calcPlano(){
   // a receber nos próximos meses
   const rec=(a,b)=>S(state.receitas,r=>!receitaRecebida(r)&&monthOrder(r.mes)>=ho+a&&monthOrder(r.mes)<=ho+b);
   // saldo projetado no fim de cada mês (12 meses)
-  let acc=saldo+netPrev(m=>monthOrder(m)<ho); const proj=[];
-  for(let i=0;i<12;i++){ const m=addMonths(hoje,i); acc+=netPrev(x=>x===m); proj.push({m,saldo:acc}); }
+  // (inclui as contas de reserva e desconta o dia a dia estimado de cada mês)
+  let acc=saldoTotal+netPrev(m=>monthOrder(m)<ho); const proj=[];
+  for(let i=0;i<12;i++){ const m=addMonths(hoje,i); acc+=netPrev(x=>x===m)-diaADiaRestante(m,md).total; proj.push({m,saldo:acc}); }
   const menor=proj.reduce((a,b)=>b.saldo<a.saldo?b:a,proj[0]), negativo=proj.find(x=>x.saldo<0);
-  return {hoje,saldo,aReceberMes,aPagarMes,podeGastar,dias,ult,porDia:Math.max(0,podeGastar)/dias,
+  return {hoje,saldo,saldoTotal,saldoReserva,aReceberMes,aPagarMes,podeGastar,cfg,md,diaMes,guardar:{meta,guardadoMes,falta:faltaGuardar,separar},dias,ult,porDia:Math.max(0,podeGastar)/dias,
     divida:{total:cartaoAtual+cartaoFut+parcSemCartao,cartaoAtual,cartaoFut,parcSemCartao,quita},
     receber:{mes:aReceberMes,prox3:rec(1,3),prox12:rec(1,12)},menor,negativo};
 }
@@ -2657,10 +2694,52 @@ function planoTilesHtml(p){
       ${L('Até o fim deste mês',fmt(p.receber.mes))}${L('Próximos 3 meses',fmt(p.receber.prox3))}${L('Próximos 12 meses',fmt(p.receber.prox12))}<p>Receitas previstas e ainda não recebidas</p></div>
     <div class="pl-t" style="--c:${p.menor.saldo<0?'var(--rose)':'var(--blue)'}"><small>Menor saldo previsto</small><strong class="mono">${fmt(p.menor.saldo)}</strong>
       <p>${p.negativo?`⚠️ O saldo fica negativo no fim de ${monthLabel(p.negativo.m)}. Reveja gastos ou antecipe receitas.`:`No fim de ${monthLabel(p.menor.m)}, contando os próximos 12 meses`}</p></div>
+    ${guardarTileHtml(p,L)}
+    ${diaADiaTileHtml(p,L)}
     <div class="pl-t" style="--c:var(--amber)"><small>Como chegamos no "pode gastar"</small>
-      ${L('Saldo nas contas agora',fmt(p.saldo))}${L('+ A receber até o fim do mês',fmt(p.aReceberMes),'var(--emerald)')}${L('− A pagar até o fim do mês',fmt(p.aPagarMes),'var(--rose)')}${L('= Pode gastar',fmt(p.podeGastar),p.podeGastar<0?'var(--rose)':'var(--text-primary)')}
-      <p>Contas e faturas atrasadas entram no "a pagar". Gastos do dia a dia que você ainda não lançou não entram.</p></div>
+      ${L(p.saldoReserva?'Saldo nas contas (sem reservas)':'Saldo nas contas agora',fmt(p.saldo))}${L('+ A receber até o fim do mês',fmt(p.aReceberMes),'var(--emerald)')}${L('− A pagar até o fim do mês',fmt(p.aPagarMes),'var(--rose)')}${p.diaMes.total?L('− Dia a dia previsto (média)',fmt(p.diaMes.total),'var(--rose)'):''}${p.guardar.separar?L('− Guardar este mês',fmt(p.guardar.separar),'var(--cyan,#22d3ee)'):''}${L('= Pode gastar',fmt(p.podeGastar),p.podeGastar<0?'var(--rose)':'var(--text-primary)')}
+      <p>Contas e faturas atrasadas entram no "a pagar".${p.cfg.estimarVariaveis?'':' A estimativa do dia a dia está desligada em Config → Planejamento.'}</p></div>
   </div>`;
+}
+function guardarTileHtml(p,L){
+  const g=p.guardar, cfg=p.cfg;
+  if(!g.meta) return `<div class="pl-t" style="--c:#22d3ee"><small>Guardar</small><strong class="mono">${fmt(Math.max(0,p.podeGastar))}</strong><p>É o que sobra se você não gastar mais nada além do previsto. Para separar um valor fixo todo mês, defina em Config → Planejamento.</p></div>`;
+  const ok=g.falta<=0.005;
+  return `<div class="pl-t" style="--c:#22d3ee"><small>Guardar este mês</small><strong class="mono">${fmt(g.meta)}</strong>
+    ${L('Já guardado (reservas)',fmt(Math.max(0,g.guardadoMes)))}${L(ok?'Meta do mês':'Falta guardar',ok?'✓ cumprida':fmt(g.falta))}
+    <p>${cfg.guardarModo==='antes'?'Separado antes: o que falta guardar já foi tirado do "pode gastar".':'Guardar o que sobrar: o "pode gastar" não desconta a meta. Sobra prevista: '+fmt(Math.max(0,p.podeGastar))+'.'}${(cfg.contasReserva||[]).length?'':' Marque suas contas de reserva em Config → Planejamento para contar o que já foi guardado.'}</p></div>`;
+}
+function diaADiaTileHtml(p,L){
+  if(!p.cfg.estimarVariaveis) return '';
+  const md=p.md, d=p.diaMes, nomeCat=id=>{ const c=byId(state.categorias,id); return c?esc((c.icone?c.icone+' ':'')+c.nome):'Sem categoria'; };
+  if(!md.base) return `<div class="pl-t" style="--c:var(--rose)"><small>Dia a dia previsto</small><strong class="mono">—</strong><p>Ainda não há meses anteriores com lançamentos para calcular a média.</p></div>`;
+  return `<div class="pl-t" style="--c:var(--rose)"><small>Dia a dia: ainda deve sair</small><strong class="mono">${fmt(d.total)}</strong>
+    ${d.itens.slice(0,4).map(x=>L(`${nomeCat(x.cat)} <em class="pl-sub">${fmt(x.lancado)} de ${fmt(x.media)}</em>`,fmt(x.resta))).join('')}
+    <p>Gasto deste mês de ${fmt(d.itens.reduce((s,x)=>s+x.media,0))} em média (últimos ${md.base} ${md.base>1?'meses':'mês'}), sem contar contas fixas e parcelas.</p></div>`;
+}
+function renderConfigPlano(){
+  const el=document.getElementById('cfgPlanoBody'); if(!el) return;
+  const c=cfgPlano(), res=new Set(c.contasReserva||[]);
+  el.innerHTML=`<div class="form-grid">
+    <div class="field"><label>Quanto quero guardar por mês (R$)</label><input id="plGuardar" type="number" step="0.01" min="0" value="${Number(c.guardarMensal)||''}" placeholder="0,00"></div>
+    <div class="field"><label>Como tratar esse valor</label><select id="plModo">
+      <option value="antes" ${c.guardarModo!=='sobra'?'selected':''}>Separar antes (reduz o "pode gastar")</option>
+      <option value="sobra" ${c.guardarModo==='sobra'?'selected':''}>Guardar o que sobrar no fim do mês</option></select></div>
+    <div class="field"><label>Estimar gastos do dia a dia</label><select id="plEstimar">
+      <option value="1" ${c.estimarVariaveis?'selected':''}>Sim, pela média dos meses anteriores</option>
+      <option value="0" ${c.estimarVariaveis?'':'selected'}>Não, usar só o que foi lançado</option></select></div>
+    <div class="field"><label>Meses usados na média</label><select id="plMeses">${[2,3,6,12].map(n=>`<option ${Number(c.mesesMedia)===n?'selected':''}>${n}</option>`).join('')}</select></div>
+    <div class="field full"><label>Contas de reserva (o saldo delas não entra no "pode gastar"; transferências para elas contam como guardado)</label>
+      <div class="pl-contas">${state.contas.map(x=>`<label class="pl-chk"><input type="checkbox" value="${x.id}" ${res.has(x.id)?'checked':''}> ${esc((x.icone||'')+' '+x.nome)}</label>`).join('')||'<span class="empty-msg">Cadastre contas primeiro.</span>'}</div></div>
+  </div>
+  <div style="margin-top:14px"><button class="btn btn-primary" id="plSalvar">Salvar planejamento</button></div>`;
+  document.getElementById('plSalvar').addEventListener('click',async()=>{
+    const plano={guardarMensal:Math.max(0,Number(document.getElementById('plGuardar').value)||0), guardarModo:document.getElementById('plModo').value,
+      estimarVariaveis:document.getElementById('plEstimar').value==='1', mesesMedia:Number(document.getElementById('plMeses').value)||3,
+      contasReserva:[...el.querySelectorAll('.pl-contas input:checked')].map(i=>i.value)};
+    try{ await setDoc(dref('meta','geral'),{plano},{merge:true}); toast('Planejamento salvo.'); }
+    catch(e){ console.error(e); toast('Não foi possível salvar: '+(e.code||e.message)); }
+  });
 }
 function renderPlano(){
   const p=calcPlano();

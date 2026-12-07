@@ -88,6 +88,21 @@ git show <commit-antigo>:index.html > /tmp/original.html
 node tools/verificar.mjs --comparar /tmp/original.html
 ```
 
+## Compartilhar com o Cofre (Android)
+
+Com o Cofre **instalado** pelo Chrome, ele aparece no menu **Compartilhar** do Android:
+
+- **Texto** (notificação copiada, comprovante de Pix em texto): vai para **A conferir**. Sem valor
+  em R$, abre o lançamento inteligente com o texto.
+- **Print, foto ou PDF** (comprovante, fatura, planilha): abre o lançamento inteligente e lê o arquivo,
+  como o botão 📎.
+- **OFX ou CSV** (extrato ou fatura exportados pelo app do banco): abre a importação de extrato; é só
+  escolher a conta ou o cartão.
+
+Funciona pelo `share_target` do `manifest.json` e pelo `sw.js`, que guarda o que chegou e abre
+`?acao=compartilhado`. Depois de atualizar, pode ser preciso reinstalar o app para o Android
+registrar a opção de compartilhar. No iPhone, apps de navegador não aparecem no menu Compartilhar.
+
 ## Notificações do banco (Android)
 
 O Cofre não lê notificações sozinho (um app de navegador não tem essa permissão). O caminho é:

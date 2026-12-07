@@ -2471,7 +2471,11 @@ function openEntradaModal(){
     for(const row of [...modalBox.querySelectorAll('.en-item')]) if(await confirmarEntrada(row,false)) ok++;
     b.disabled=false; b.textContent='Confirmar todos'; toast(ok+' confirmado'+(ok!==1?'s':'')+'.');
   });
-  $('exBtn').addEventListener('click',()=>$('exArq').click());
+  $('exBtn').addEventListener('click',async()=>{
+    if(!arquivoPendente) return $('exArq').click();
+    const f=arquivoPendente, res=$('exRes'); arquivoPendente=null; $('exBtn').textContent='Escolher arquivo'; res.style.display='block'; res.textContent='Lendo o arquivo…';
+    try{ res.innerHTML=await importarExtrato(f,$('exPag').value,$('exSinal').value); }catch(err){ res.textContent='Não consegui ler: '+(err.message||err); }
+  });
   $('exArq').addEventListener('change',async ev=>{
     const f=ev.target.files[0]; ev.target.value=''; if(!f) return;
     const res=$('exRes'); res.style.display='block'; res.textContent='Lendo o arquivo…';
@@ -2979,6 +2983,42 @@ async function autoClassificar(base,valor){
   }catch(e){ toast('Não consegui classificar agora — edite depois, se quiser.'); }
 }
 
+/* ---------- Compartilhar com o Cofre (Android: menu Compartilhar → Cofre) ----------
+   O manifest declara share_target; o sw.js guarda texto e arquivos recebidos no cache "cofre-compartilhado"
+   e abre ?acao=compartilhado. Aqui o app pega o que chegou: texto → "A conferir"; foto/PDF/planilha → leitura
+   com IA (mesmo fluxo do 📎); OFX/CSV → importação de extrato. */
+async function receberCompartilhado(){
+  if(!('caches' in window)) return;
+  const c=await caches.open('cofre-compartilhado'), meta=await c.match('/compartilhado/meta');
+  if(!meta) return;
+  const info=await meta.json(), arquivos=[];
+  for(let i=0;i<(info.arquivos||0);i++){
+    const r=await c.match('/compartilhado/'+i); if(!r) continue;
+    const blob=await r.blob(); arquivos.push(new File([blob],decodeURIComponent(r.headers.get('X-Nome')||('arquivo'+i)),{type:blob.type}));
+  }
+  await caches.delete('cofre-compartilhado');
+  const texto=[info.title,info.text,info.url].filter(Boolean).join(' ').trim();
+  const extrato=arquivos.find(f=>/\.(ofx|csv)$/i.test(f.name)), outro=arquivos.find(f=>f!==extrato);
+  if(extrato){
+    openEntradaModal();
+    const d=[...modalBox.querySelectorAll('.en-colar')][1]; if(d) d.open=true;
+    arquivoPendente=extrato; const b=document.getElementById('exBtn'); if(b) b.textContent='Importar '+extrato.name;
+    const res=document.getElementById('exRes'); if(res){ res.style.display='block'; res.textContent='Arquivo recebido. Escolha de qual conta ou cartão ele é e toque em "Importar".'; }
+    return;
+  }
+  if(outro){
+    openIAModal();
+    setTimeout(()=>{ const resp=document.getElementById('iaResp'), btn=document.getElementById('iaEnviar'); if(resp&&btn) processarArquivo(outro,resp,btn); },200);
+    return;
+  }
+  if(texto){
+    const e=interpretarEntrada(texto,'compartilhado');
+    if(e.valor>0){ await addDoc(col('entrada'),e); toast('Recebido. Confira e confirme.'); openEntradaModal(); }
+    else { openIAModal(); setTimeout(()=>{ const ta=document.getElementById('iaTexto'); if(ta) ta.value=texto; },150); }
+  }
+}
+let arquivoPendente=null;
+
 /* ---------- Início (mobile) ---------- */
 let vencLista=[];
 function irPara(t){ const b=document.querySelector(`nav.tabs button[data-tab="${t}"]`); if(b) b.click(); }
@@ -3221,7 +3261,7 @@ renderInstalar();
 function acaoURL(){
   const a=new URLSearchParams(location.search).get('acao'); if(!a) return;
   history.replaceState(null,'',location.pathname);
-  if(a==='despesa') openDespesaModal(null,todayKey()); else if(a==='receita') openReceitaModal(null); else if(a==='voz') openIAModal(); else if(a==='conferir') openEntradaModal();
+  if(a==='despesa') openDespesaModal(null,todayKey()); else if(a==='receita') openReceitaModal(null); else if(a==='voz') openIAModal(); else if(a==='conferir') openEntradaModal(); else if(a==='compartilhado') receberCompartilhado().catch(e=>{ console.error(e); toast('Não consegui abrir o que foi compartilhado.'); });
 }
 
 openMonths.add(todayKey());

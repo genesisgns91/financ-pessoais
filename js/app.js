@@ -172,7 +172,7 @@ onSnapshot(dref('meta','geral'), snap=>{
   state.config = snap.exists()? snap.data() : {mesesRetroativos:[]};
   renderDespesas();
   renderDashboards();
-  renderSaldoTotal(); renderConfigPlano(); renderConfigEntrada();
+  renderSaldoTotal(); renderConfigPlano(); renderConfigEntrada(); renderConfigAuto(); buscarFilaNotificacoes();
 });
  
 listen('categorias','categorias', ()=>{ renderDespesas(); renderConfigCategorias(); renderDashboards(); });
@@ -1902,7 +1902,7 @@ const COLS={categorias:'categorias',tipos:'tipos',classes:'classes',contas:'cont
 const BACKUP_VERSAO=2;
 document.getElementById('btnExport').addEventListener('click',()=>{
   const data={versao:BACKUP_VERSAO, exportadoEm:new Date().toISOString(), ...Object.fromEntries(Object.keys(COLS).map(k=>[k,state[k]||[]])),
-    ia:state.ia||{}, config:{mesesRetroativos:state.config?.mesesRetroativos||[], plano:state.config?.plano||null, entradaRegras:state.config?.entradaRegras||[]}};
+    ia:state.ia||{}, config:{mesesRetroativos:state.config?.mesesRetroativos||[], plano:state.config?.plano||null, entradaRegras:state.config?.entradaRegras||[], entradaAuto:state.config?.entradaAuto||null}};
   const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([JSON.stringify(data,null,1)],{type:'application/json'}));
   a.download='cofre-backup-'+todayKey()+'.json'; a.click(); toast('Backup exportado.');
 });
@@ -1927,6 +1927,7 @@ document.getElementById('fileImport').addEventListener('change',async e=>{
       const unidos=[...new Set([...(state.config?.mesesRetroativos||[]),...retro])].sort();
       await gravar(dref('meta','geral'),{mesesRetroativos:unidos,seeded:true},{merge:true});
     }
+    if(data.config?.entradaAuto && typeof data.config.entradaAuto==='object') await gravar(dref('meta','geral'),{entradaAuto:data.config.entradaAuto},{merge:true});
     if(Array.isArray(data.config?.entradaRegras) && data.config.entradaRegras.length) await gravar(dref('meta','geral'),{entradaRegras:data.config.entradaRegras},{merge:true});
     if(data.config?.plano && typeof data.config.plano==='object') await gravar(dref('meta','geral'),{plano:data.config.plano},{merge:true});
     if(n) await b.commit();
@@ -2526,6 +2527,66 @@ async function importarExtrato(f,pagarCom,sinal){
   return `<b>${novos}</b> lançamento${novos!==1?'s':''} novo${novos!==1?'s':''} na lista abaixo • ${dup} já existia${dup!==1?'m':''}${ign?` • ${ign} ignorado${ign!==1?'s':''} (saldo, pagamento de fatura)`:''}.`;
 }
 
+/* ---- Notificações do celular: fila no Worker "cofre-entrada" (pasta worker/) → caixa "A conferir" ---- */
+const cfgAuto=()=>({url:'',token:'',...(state.config?.entradaAuto||{})});
+const urlAuto=(rota)=>{ const c=cfgAuto(); return c.url&&c.token?c.url.replace(/\/+$/,'')+rota+'?t='+encodeURIComponent(c.token):''; };
+let buscandoFila=false, ultimaBusca=0;
+async function buscarFilaNotificacoes(forcar){
+  const u=urlAuto('/fila'); if(!u||!uid||buscandoFila) return null;
+  if(!forcar&&Date.now()-ultimaBusca<60000) return null;
+  buscandoFila=true; ultimaBusca=Date.now();
+  try{
+    const r=await fetch(u,{cache:'no-store'}); if(!r.ok) throw new Error('HTTP '+r.status);
+    const itens=(await r.json()).itens||[]; if(!itens.length) return {novos:0,ignorados:0};
+    const chaves=new Set([...state.entrada,...state.despesas,...state.receitas].map(x=>x.chave||x.importChave).filter(Boolean));
+    let novos=0, ign=0; const b=writeBatch(db);
+    for(const it of itens){
+      const chave='n:'+it.id, texto=[it.app,it.title,it.text].filter(Boolean).join(' — ');
+      if(chaves.has(chave)) continue;
+      const e=interpretarEntrada(texto,'notificação'+(it.app?' '+it.app:''));
+      if(!(e.valor>0)){ ign++; continue; } // sem valor = aviso/propaganda do banco
+      if(it.recebidoEm) e.data=String(it.recebidoEm).slice(0,10)===hojeISO()?e.data:(/\d{2}\/\d{2}/.test(texto)?e.data:String(it.recebidoEm).slice(0,10));
+      b.set(doc(col('entrada')),{...e,chave}); novos++;
+    }
+    if(novos) await b.commit();
+    await fetch(urlAuto('/ok'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ids:itens.map(x=>x.id)})});
+    if(novos) toast(`📥 ${novos} lançamento${novos>1?'s':''} novo${novos>1?'s':''} para conferir.`);
+    return {novos,ignorados:ign};
+  }catch(err){ console.warn('fila de notificações',err); if(forcar) toast('Não consegui falar com o Worker: '+(err.message||err)); return null; }
+  finally{ buscandoFila=false; }
+}
+setInterval(()=>{ if(document.visibilityState==='visible') buscarFilaNotificacoes(); },120000);
+document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='visible') buscarFilaNotificacoes(); });
+function novoToken(){ const a=new Uint8Array(24); crypto.getRandomValues(a); return [...a].map(x=>x.toString(16).padStart(2,'0')).join(''); }
+function renderConfigAuto(){
+  const el=document.getElementById('cfgAutoBody'); if(!el) return;
+  const c=cfgAuto(), link=urlAuto('/in');
+  el.innerHTML=`<div class="form-grid">
+      <div class="field full"><label>Endereço do seu Worker de entrada</label><input id="auUrl" value="${esc(c.url)}" placeholder="https://cofre-entrada.SEU-USUARIO.workers.dev"></div>
+    </div>
+    <div class="row-between" style="margin-top:10px;justify-content:flex-start;gap:8px">
+      <button class="btn btn-primary btn-sm" id="auSalvar">Salvar</button>
+      <button class="btn btn-ghost btn-sm" id="auToken">${c.token?'Trocar código secreto':'Gerar código secreto'}</button>
+      ${link?'<button class="btn btn-ghost btn-sm" id="auTeste">Enviar teste</button><button class="btn btn-ghost btn-sm" id="auBuscar">Buscar agora</button>':''}
+    </div>
+    ${link?`<div class="field full" style="margin-top:12px"><label>Endereço para o MacroDroid (Requisição HTTP, método POST). Não compartilhe.</label>
+      <div class="au-link"><code id="auLink">${esc(link)}</code><button class="btn btn-ghost btn-sm" id="auCopiar">Copiar</button></div></div>`:''}
+    <div class="dash-hint" style="margin-top:10px">Passo a passo (publicar o Worker e configurar o MacroDroid no Android) no README do projeto, seção "Notificações do banco".</div>`;
+  const $=i=>document.getElementById(i);
+  const salvar=async extra=>{ await setDoc(dref('meta','geral'),{entradaAuto:{...cfgAuto(),url:$('auUrl').value.trim(),...extra}},{merge:true}); };
+  $('auSalvar').addEventListener('click',async()=>{ await salvar({}); toast('Salvo.'); });
+  $('auToken').addEventListener('click',async()=>{
+    if(cfgAuto().token&&!confirm('Gerar um código novo? O endereço antigo para de funcionar e você precisa trocar no MacroDroid.')) return;
+    await salvar({token:novoToken()}); toast('Código gerado. Copie o endereço para o MacroDroid.');
+  });
+  if($('auCopiar')) $('auCopiar').addEventListener('click',()=>{ navigator.clipboard.writeText(link).then(()=>toast('Copiado.'),()=>toast('Selecione e copie o endereço.')); });
+  if($('auTeste')) $('auTeste').addEventListener('click',async()=>{
+    try{ const r=await fetch(link,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({app:'Teste',title:'Cofre',text:'Compra aprovada de R$ 1,23 em TESTE DO COFRE'})}); if(!r.ok) throw new Error('HTTP '+r.status);
+      toast('Teste enviado. Buscando…'); setTimeout(async()=>{ const x=await buscarFilaNotificacoes(true); if(x) toast(x.novos?'Funcionou! Veja em A conferir.':'O Worker recebeu; a fila pode levar até 1 minuto para aparecer. Toque em "Buscar agora".'); },1500);
+    }catch(err){ toast('Falhou: '+(err.message||err)+'. Confira o endereço do Worker.'); }
+  });
+  if($('auBuscar')) $('auBuscar').addEventListener('click',async()=>{ const x=await buscarFilaNotificacoes(true); if(x) toast(x.novos?`${x.novos} novo(s).`:'Nada novo na fila.'); });
+}
 /* Config → Entrada automática: regras por banco/app (personalizáveis por cada pessoa) */
 function renderConfigEntrada(){
   const el=document.getElementById('cfgEntradaBody'); if(!el) return;

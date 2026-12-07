@@ -3156,9 +3156,9 @@ function planoTilesHtml(p){
 }
 function guardarTileHtml(p,L){
   const g=p.guardar, cfg=p.cfg;
-  if(!g.meta) return `<div class="pl-t" style="--c:#22d3ee"><small>Guardar</small><strong class="mono">${fmt(Math.max(0,p.podeGastar))}</strong><p>É o que sobra se você não gastar mais nada além do previsto. Para separar um valor fixo todo mês, defina em Config → Planejamento.</p></div>`;
+  if(!g.meta) return `<div class="pl-t" style="--c:var(--cyan)"><small>Guardar</small><strong class="mono">${fmt(Math.max(0,p.podeGastar))}</strong><p>É o que sobra se você não gastar mais nada além do previsto. Para separar um valor fixo todo mês, defina em Config → Planejamento.</p></div>`;
   const ok=g.falta<=0.005;
-  return `<div class="pl-t" style="--c:#22d3ee"><small>Guardar este mês</small><strong class="mono">${fmt(g.meta)}</strong>
+  return `<div class="pl-t" style="--c:var(--cyan)"><small>Guardar este mês</small><strong class="mono">${fmt(g.meta)}</strong>
     ${L('Já guardado (reservas)',fmt(Math.max(0,g.guardadoMes)))}${L(ok?'Meta do mês':'Falta guardar',ok?'✓ cumprida':fmt(g.falta))}
     <p>${cfg.guardarModo==='antes'?'Separado antes: o que falta guardar já foi tirado do "pode gastar".':'Guardar o que sobrar: o "pode gastar" não desconta a meta. Sobra prevista: '+fmt(Math.max(0,p.podeGastar))+'.'}${(cfg.contasReserva||[]).length?'':' Marque suas contas de reserva em Config → Planejamento para contar o que já foi guardado.'}</p></div>`;
 }
@@ -3202,6 +3202,17 @@ function renderPlano(){
   if(ini) ini.innerHTML=planoTilesHtml(p);
   return p;
 }
+
+/* ---------- Aparência: escuro, claro ou igual ao celular (preferência do aparelho) ---------- */
+function aplicarTema(){
+  const p=localStorage.getItem('cofre_tema')||'auto', t=p==='auto'?(matchMedia('(prefers-color-scheme: light)').matches?'claro':'escuro'):p;
+  document.documentElement.dataset.tema=t;
+  const m=document.querySelector('meta[name="theme-color"]'); if(m) m.content=t==='claro'?'#f5f7fa':'#0e1117';
+  document.querySelectorAll('[data-tema-op]').forEach(b=>b.classList.toggle('on',b.dataset.temaOp===p));
+}
+document.querySelectorAll('[data-tema-op]').forEach(b=>b.addEventListener('click',()=>{ localStorage.setItem('cofre_tema',b.dataset.temaOp); aplicarTema(); if(typeof renderDashboards==='function') renderDashboards(); }));
+matchMedia('(prefers-color-scheme: light)').addEventListener('change',aplicarTema);
+aplicarTema();
 
 /* ---------- Logo do app (mesma do ícone) ---------- */
 function logoSVG(id,ticks){

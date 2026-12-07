@@ -17,10 +17,12 @@
 <link rel="icon" type="image/png" href="icon-192.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Sora:wght@400;600;700;800&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Sora:wght@400;600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="css/base.css">
 <link rel="stylesheet" href="css/redesign.css">
 <link rel="stylesheet" href="css/acabamento.css">
+<link rel="stylesheet" href="css/tema.css">
+<script>(function(){var p=localStorage.getItem("cofre_tema")||"auto",c=p==="auto"?(matchMedia("(prefers-color-scheme: light)").matches?"claro":"escuro"):p;document.documentElement.dataset.tema=c;})();</script>
 </head>
 <body>
 <div id="splash" aria-hidden="true">
@@ -360,6 +362,8 @@
     </div>
     <div class="card cfg-view" id="cfg-dados" style="display:none;">
       <div class="card-title">Aplicativo, backup e conta</div>
+      <div style="font-size:13px;font-weight:600;color:var(--text-secondary)">Aparência</div>
+      <div class="tema-opcoes" id="temaOpcoes"><button data-tema-op="auto">Igual ao celular</button><button data-tema-op="escuro">Escuro</button><button data-tema-op="claro">Claro</button></div>
       <div id="instStatus" class="pagar-com-note" style="display:block;margin-bottom:10px;"></div>
       <button class="btn btn-primary" id="btnInstalar" style="margin-bottom:14px;">📲 Instalar aplicativo</button>
       <div style="display:flex; gap:8px; flex-wrap:wrap;">

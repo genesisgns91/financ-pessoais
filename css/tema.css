@@ -1,0 +1,89 @@
+/* =====================================================================
+   Tema do Cofre: paleta completa (escuro e claro) e correções de botões.
+   Carregado POR ÚLTIMO; todas as cores do app saem destas variáveis.
+   Tema: html[data-tema="escuro"|"claro"] (definido no index.html, com
+   escolha em Config → Backup e conta → Aparência; padrão: segue o celular).
+   ===================================================================== */
+:root{
+  /* superfícies */
+  --bg-base:#0e1117; --bg-surface:#161b24; --bg-elevated:#1e243090; --bg-elevated-solid:#1e2430; --bg-elevated-2:#252c3a;
+  --border:#2a3140; --border-soft:#232a37;
+  /* texto */
+  --text-primary:#eef1f6; --text-secondary:#a3acbd; --text-muted:#6b7588;
+  /* papéis */
+  --brand:#2fd9a8;                       /* marca / ação principal */
+  --emerald:#34d399; --emerald-dim:#34d39924;  /* entrada, positivo */
+  --rose:#fb7185;    --rose-dim:#fb718524;     /* saída, negativo */
+  --amber:#fbbf24;   --amber-dim:#fbbf2424;    /* atenção, vencendo */
+  --blue:#60a5fa;    --blue-dim:#60a5fa24;     /* previsto, informação */
+  --violet:#a78bfa;  --violet-dim:#a78bfa24;   /* dívida, parcelas */
+  --cyan:#22d3ee;    --cyan-dim:#22d3ee24;     /* poupança, metas */
+  --on-brand:#06281f;
+  --shadow:0 10px 30px rgba(0,0,0,.35);
+  color-scheme:dark;
+}
+html[data-tema="claro"]{
+  --bg-base:#f5f7fa; --bg-surface:#ffffff; --bg-elevated:#eef1f5; --bg-elevated-solid:#ffffff; --bg-elevated-2:#eef1f5;
+  --border:#dde2ea; --border-soft:#e7ebf1;
+  --text-primary:#0f172a; --text-secondary:#475467; --text-muted:#8a94a6;
+  --brand:#0b9a78;
+  --emerald:#0e9f6e; --emerald-dim:#0e9f6e1f;
+  --rose:#d9364f;    --rose-dim:#d9364f1a;
+  --amber:#b7791f;   --amber-dim:#f5b3241f;
+  --blue:#2563eb;    --blue-dim:#2563eb14;
+  --violet:#7c3aed;  --violet-dim:#7c3aed14;
+  --cyan:#0891b2;    --cyan-dim:#0891b214;
+  --on-brand:#ffffff;
+  --shadow:0 10px 30px rgba(15,23,42,.10);
+  color-scheme:light;
+}
+
+/* ---------- Botões: base.css usa button.btn{all:unset}, que apagava o fundo das variantes ---------- */
+button.btn.btn-primary{ background:var(--brand); color:var(--on-brand); box-shadow:0 6px 16px color-mix(in srgb,var(--brand) 25%,transparent); }
+button.btn.btn-primary:hover{ filter:brightness(1.07); }
+button.btn.btn-primary:disabled{ opacity:.55; cursor:default; }
+button.btn.btn-ghost{ background:var(--bg-elevated-2); color:var(--text-primary); border:1px solid var(--border); }
+button.btn.btn-ghost:hover{ border-color:color-mix(in srgb,var(--brand) 45%,var(--border)); }
+button.btn.btn-danger-outline{ background:transparent; color:var(--rose); border:1px solid color-mix(in srgb,var(--rose) 45%,transparent); }
+button.btn.btn-danger-outline:hover{ background:var(--rose-dim); }
+button.btn.btn-icon{ background:transparent; border:0; box-shadow:none; }
+button.btn.btn-icon:hover{ background:var(--bg-elevated-2); }
+button.btn.btn-sm{ padding:7px 12px; font-size:12.5px; }
+
+/* ---------- Números: Inter com algarismos de mesma largura (sai o JetBrains Mono) ---------- */
+.mono,.balance-pill .val,.stat .v,.rc b,.chip-n b,.tp b{ font-family:'Inter',sans-serif !important; font-variant-numeric:tabular-nums; letter-spacing:-.01em; }
+
+/* ---------- Tema claro: superfícies que tinham cor fixa de tema escuro ---------- */
+html[data-tema="claro"] body{ background:radial-gradient(1100px 520px at 10% -10%,#e3f6ef 0%,transparent 60%),radial-gradient(900px 480px at 100% 0%,#ece8fb 0%,transparent 55%),var(--bg-base); }
+html[data-tema="claro"] body::after{ display:none; }
+html[data-tema="claro"] header.top{ background:linear-gradient(var(--bg-base) 78%,transparent); }
+html[data-tema="claro"] .card{ background:var(--bg-surface); box-shadow:0 1px 2px rgba(15,23,42,.04),0 8px 24px rgba(15,23,42,.06); border-color:var(--border-soft); backdrop-filter:none; -webkit-backdrop-filter:none; }
+html[data-tema="claro"] .month-card,html[data-tema="claro"] .account-card{ background:var(--bg-surface); backdrop-filter:none; -webkit-backdrop-filter:none; }
+html[data-tema="claro"] .month-card:hover,html[data-tema="claro"] .account-card:hover{ border-color:var(--border); }
+html[data-tema="claro"] #dashComprometBody .dual-month{ background:var(--bg-base); }
+html[data-tema="claro"] .expense-row:hover{ background:rgba(15,23,42,.03); }
+html[data-tema="claro"] .view-head h2{ background:none; color:var(--text-primary); -webkit-text-fill-color:currentColor; }
+html[data-tema="claro"] .modal-overlay{ background:rgba(15,23,42,.35); }
+html[data-tema="claro"] ::-webkit-scrollbar-thumb{ background:#c9d0db; }
+html[data-tema="claro"] nav.tabs{ background:var(--bg-surface); border-color:var(--border); }
+html[data-tema="claro"] nav.tabs button.active{ background:var(--emerald-dim); color:var(--brand); }
+@media(max-width:720px){
+  html[data-tema="claro"] nav.tabs{ background:rgba(255,255,255,.92); border-color:var(--border); box-shadow:0 10px 30px rgba(15,23,42,.12); }
+}
+/* Início: o "hero" continua escuro (é o cartão de destaque); o resto acompanha o tema */
+html[data-tema="claro"] .sec h3::after{ background:linear-gradient(90deg,var(--border),transparent); }
+html[data-tema="claro"] .rc{ background:var(--bg-surface); border-color:var(--border); box-shadow:0 4px 14px rgba(15,23,42,.06); }
+html[data-tema="claro"] .rc.atr{ background:linear-gradient(160deg,var(--rose-dim),var(--bg-surface)); }
+html[data-tema="claro"] .tp-i{ background:var(--bg-elevated); }
+html[data-tema="claro"] .atalhos button,html[data-tema="claro"] .mais-it{ background:var(--bg-surface); border:1px solid var(--border); color:var(--text-primary); }
+html[data-tema="claro"] .mic-hero{ box-shadow:0 0 0 6px var(--bg-base),0 14px 40px rgba(124,58,237,.25); }
+html[data-tema="claro"] .acoes-lbl{ color:var(--text-secondary); }
+html[data-tema="claro"] .pl-t{ background:linear-gradient(160deg,color-mix(in srgb,var(--c) 8%,var(--bg-surface)),var(--bg-surface) 70%); }
+html[data-tema="claro"] .en-item{ background:var(--bg-surface); }
+html[data-tema="claro"] .brand-mark::after{ background:var(--bg-base); }
+
+/* seletor de aparência */
+.tema-opcoes{ display:flex; gap:8px; flex-wrap:wrap; margin:6px 0 14px; }
+.tema-opcoes button{ all:unset; cursor:pointer; padding:8px 14px; border-radius:100px; font-size:13px; font-weight:600; border:1px solid var(--border); color:var(--text-secondary); }
+.tema-opcoes button.on{ background:var(--emerald-dim); color:var(--brand); border-color:transparent; }
+html[data-tema="claro"] .hero{ color:#eef1f6; --text-primary:#eef1f6; --text-secondary:#a3acbd; }

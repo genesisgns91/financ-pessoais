@@ -53,11 +53,12 @@
   </header>
  
   <nav class="tabs">
-    <button data-tab="inicio" class="mobile-only"><span class="nav-ico"><svg class="icon" viewBox="0 0 24 24"><path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/></svg></span><span>Início</span></button>
-    <button data-tab="despesas" class="active">
+    <button data-tab="inicio" class="active"><span class="nav-ico"><svg class="icon" viewBox="0 0 24 24"><path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/></svg></span><span>Início</span></button>
+    <button data-tab="despesas">
       <span class="nav-ico"><svg class="icon" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h11l4 4v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"/><path d="M16 12h3"/></svg></span>
       <span>Despesas</span>
     </button>
+    <button data-acao-mais="1" class="mobile-only nav-plus" aria-label="Lançar"><span class="nav-ico"><svg class="icon" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></span></button>
     <button data-tab="receitas">
       <span class="nav-ico"><svg class="icon" viewBox="0 0 24 24"><path d="M23 6l-9.5 9.5-5-5L1 18"/><path d="M17 6h6v6"/></svg></span>
       <span>Receitas</span>
@@ -81,10 +82,10 @@
     <button data-more="1" class="mobile-only"><span class="nav-ico"><svg class="icon" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="19" cy="12" r="1.7"/></svg></span><span>Mais</span></button>
   </nav>
  
-  <section class="view" id="view-inicio"><div id="inicioBody"></div></section>
+  <section class="view active" id="view-inicio"><div id="inicioBody"></div></section>
 
   <!-- DESPESAS -->
-  <section class="view active" id="view-despesas">
+  <section class="view" id="view-despesas">
     <div class="card" id="vencCard" style="display:none;"><div class="card-title">⏰ Vencimentos — atrasados e próximos 14 dias</div><div id="vencBody"></div></div>
     <div class="card" id="classesResumoCard" style="display:none;">
       <div class="card-title">🎯 Metas por classe — mês atual</div>

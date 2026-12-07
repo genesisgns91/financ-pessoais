@@ -1,9 +1,0 @@
-# Opcional: só para quem publica pelo terminal (npx wrangler deploy).
-# Pelo painel da Cloudflare não precisa deste arquivo (veja o README).
-name = "cofre-entrada"
-main = "cofre-entrada.js"
-compatibility_date = "2026-11-01"
-
-[[kv_namespaces]]
-binding = "ENTRADA"
-id = "COLE_AQUI_O_ID_DO_KV"

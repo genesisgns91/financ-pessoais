@@ -2429,11 +2429,12 @@ async function confirmarEntrada(row,classificar){
     if(match){
       const nomeCol=tipo==='receita'?'receitas':'despesas', upd=tipo==='receita'?{recebido:true,valor}:{pago:true,valor};
       if(pt==='conta') upd.contaId=pid;
+      if(e.chave) upd.importChave=e.chave;
       await updateDoc(dref(nomeCol,match.value),upd);
     } else if(tipo==='receita'){
-      await addDoc(col('receitas'),{descricao,valor,mes:data.slice(0,7),contaId:pt==='conta'?pid:((state.contas[0]||{}).id||null),recebido:true});
+      await addDoc(col('receitas'),{descricao,valor,mes:data.slice(0,7),contaId:pt==='conta'?pid:((state.contas[0]||{}).id||null),recebido:true,...(e.chave?{importChave:e.chave}:{})});
     } else {
-      const l={descricao,valor,valorTipo:'total',data,parcelas:1,pagarCom,categoriaId:q('.enCat')||e.categoriaId||null};
+      const l={descricao,valor,valorTipo:'total',data,parcelas:1,pagarCom,categoriaId:q('.enCat')||e.categoriaId||null,importChave:e.chave||null};
       if(classificar) await autoClassificar(l,valor);
       await salvarLancamentoIA(l);
     }
@@ -2447,6 +2448,13 @@ function openEntradaModal(){
     <details class="en-colar"><summary>＋ Colar texto de notificação, SMS ou comprovante</summary>
       <textarea id="enTexto" rows="4" placeholder="Ex: Compra aprovada no valor de R$ 45,90 em PADARIA CENTRAL. Separe vários com uma linha em branco."></textarea>
       <button class="btn btn-ghost btn-sm" id="enAdd">Adicionar à lista</button></details>
+    <details class="en-colar"><summary>＋ Importar extrato do banco ou fatura (OFX ou CSV)</summary>
+      <div class="form-grid" style="margin-top:8px">
+        <div class="field"><label>De qual conta ou cartão é</label><select id="exPag">${pagarComOpts('')}</select></div>
+        <div class="field"><label>Nos valores do arquivo, positivo é</label><select id="exSinal"><option value="auto">Detectar (cartão: saída; conta: entrada)</option><option value="saida">Saída (gasto)</option><option value="entrada">Entrada (recebimento)</option></select></div>
+      </div>
+      <input type="file" id="exArq" accept=".ofx,.csv,.txt" hidden><button class="btn btn-ghost btn-sm" id="exBtn">Escolher arquivo</button>
+      <div class="dash-hint" id="exRes" style="display:none;margin-top:8px"></div></details>
     <div id="entradaLista"></div>
     <div class="modal-actions"><button class="btn btn-ghost" id="mCancel">Fechar</button><button class="btn btn-primary" id="enTudo">Confirmar todos</button></div>`);
   modalBox.style.maxWidth='860px';
@@ -2462,8 +2470,62 @@ function openEntradaModal(){
     for(const row of [...modalBox.querySelectorAll('.en-item')]) if(await confirmarEntrada(row,false)) ok++;
     b.disabled=false; b.textContent='Confirmar todos'; toast(ok+' confirmado'+(ok!==1?'s':'')+'.');
   });
+  $('exBtn').addEventListener('click',()=>$('exArq').click());
+  $('exArq').addEventListener('change',async ev=>{
+    const f=ev.target.files[0]; ev.target.value=''; if(!f) return;
+    const res=$('exRes'); res.style.display='block'; res.textContent='Lendo o arquivo…';
+    try{ res.innerHTML=await importarExtrato(f,$('exPag').value,$('exSinal').value); }
+    catch(err){ console.error(err); res.textContent='Não consegui ler: '+(err.message||err); }
+  });
   desenharEntrada();
 }
+/* ---- Importar extrato OFX/CSV (leitura exata, sem IA) para a caixa "A conferir" ---- */
+function lerOFX(txt){
+  const tag=(b,t)=>{ const m=b.match(new RegExp('<'+t+'>([^<\\r\\n]*)','i')); return m?m[1].trim():''; };
+  return (txt.match(/<STMTTRN>[\s\S]*?(?=<\/STMTTRN>|<STMTTRN>|<\/BANKTRANLIST>)/gi)||[]).map(b=>{
+    const d=tag(b,'DTPOSTED'), v=Number(tag(b,'TRNAMT').replace(',','.'));
+    return {data:/^\d{8}/.test(d)?`${d.slice(0,4)}-${d.slice(4,6)}-${d.slice(6,8)}`:'', valor:v, descricao:(tag(b,'MEMO')||tag(b,'NAME')).replace(/\s+/g,' '), id:tag(b,'FITID')};
+  }).filter(x=>x.data&&x.valor);
+}
+function lerCSV(txt){
+  const linhas=txt.replace(/^﻿/,'').split(/\r?\n/).filter(l=>l.trim());
+  if(linhas.length<2) return [];
+  const sep=(linhas[0].match(/;/g)||[]).length>=(linhas[0].match(/,/g)||[]).length?';':',';
+  const cel=l=>{ const out=[]; let cur='', q=false; for(const ch of l){ if(ch==='"') q=!q; else if(ch===sep&&!q){ out.push(cur); cur=''; } else cur+=ch; } out.push(cur); return out.map(x=>x.trim()); };
+  let hi=0, H=[];
+  for(let i=0;i<Math.min(10,linhas.length);i++){ const h=cel(linhas[i]).map(normalizar); if(h.some(x=>/^(data|date)/.test(x))&&h.some(x=>/(valor|amount|quantia)/.test(x))){ hi=i; H=h; break; } }
+  if(!H.length) throw new Error('não achei as colunas de data e valor no CSV');
+  const iD=H.findIndex(x=>/^(data|date)/.test(x)), iV=H.findIndex(x=>/(valor|amount|quantia)/.test(x)),
+    iT=H.findIndex(x=>/(descri|histor|title|lancamento|estabelec|memo|identific)/.test(x)), iId=H.findIndex(x=>/^(id|identificador|fitid)$/.test(x));
+  const num=v=>{ v=String(v||'').replace(/R\$|\s/g,''); if(/,\d{1,2}$/.test(v)) v=v.replace(/\./g,'').replace(',','.'); else v=v.replace(/,/g,''); return Number(v); };
+  const dt=v=>{ v=String(v||'').trim(); let m=v.match(/^(\d{4})-(\d{2})-(\d{2})/); if(m) return `${m[1]}-${m[2]}-${m[3]}`; m=v.match(/^(\d{2})\/(\d{2})\/(\d{2,4})/); if(m) return `${m[3].length===2?'20'+m[3]:m[3]}-${m[2]}-${m[1]}`; return ''; };
+  return linhas.slice(hi+1).map(l=>{ const c=cel(l); return {data:dt(c[iD]), valor:num(c[iV]), descricao:iT>=0?(c[iT]||''):'', id:iId>=0?(c[iId]||''):''}; }).filter(x=>x.data&&x.valor);
+}
+const IGNORAR_EXTRATO=/^(saldo|s\.?a\.?l\.?d\.?o|pagamento (de fatura|recebido|efetuado)|pgto\.? fatura|pagto fatura|resgate autom|aplica[cç][aã]o autom)/i;
+async function importarExtrato(f,pagarCom,sinal){
+  const txt=await f.text(), ehOFX=/<OFX>|<STMTTRN>/i.test(txt);
+  const trs=ehOFX?lerOFX(txt):lerCSV(txt);
+  if(!trs.length) throw new Error('nenhuma transação encontrada');
+  const cartao=String(pagarCom).startsWith('cartao:'), posSaida=sinal==='saida'||(sinal==='auto'&&cartao&&!ehOFX);
+  const chaves=new Set([...state.entrada,...state.despesas,...state.receitas].map(x=>x.chave||x.importChave).filter(Boolean));
+  const jaLancado=(tipo,t)=>(tipo==='receita'?state.receitas.filter(r=>receitaRecebida(r)):state.despesas.filter(d=>d.pago||d.cartaoId))
+    .some(x=>Math.abs(Number(x.valor||0)-Math.abs(t.valor))<0.01&&Math.abs(monthOrder(x.mes)-monthOrder(t.data.slice(0,7)))<=(x.cartaoId?1:0)&&similaridade(x.descricao,t.descricao)>=0.5);
+  let novos=0, dup=0, ign=0, b=writeBatch(db), n=0;
+  for(const t of trs){
+    if(IGNORAR_EXTRATO.test(t.descricao.trim())){ ign++; continue; }
+    const saida=posSaida?t.valor>0:t.valor<0, tipo=saida?'despesa':'receita';
+    const chave='x:'+(t.id?pagarCom+'|'+t.id:[pagarCom,t.data,t.valor.toFixed(2),normalizar(t.descricao).replace(/\s+/g,' ')].join('|'));
+    if(chaves.has(chave)||jaLancado(tipo,t)){ dup++; continue; }
+    chaves.add(chave);
+    const r=regraPara(t.descricao);
+    b.set(doc(col('entrada')),{origem:'extrato',texto:`${t.descricao} • ${t.valor.toFixed(2).replace('.',',')}`,tipo,valor:round2(Math.abs(t.valor)),data:t.data,
+      descricao:t.descricao.slice(0,60)||(saida?'Gasto':'Recebimento'),pagarCom:pagarCom||(r&&r.pagarCom)||'',categoriaId:r?(r.categoriaId||null):null,regra:r?r.nome||'':'',chave,criadoEm:Date.now()});
+    novos++; if(++n>=400){ await b.commit(); b=writeBatch(db); n=0; }
+  }
+  if(n) await b.commit();
+  return `<b>${novos}</b> lançamento${novos!==1?'s':''} novo${novos!==1?'s':''} na lista abaixo • ${dup} já existia${dup!==1?'m':''}${ign?` • ${ign} ignorado${ign!==1?'s':''} (saldo, pagamento de fatura)`:''}.`;
+}
+
 /* Config → Entrada automática: regras por banco/app (personalizáveis por cada pessoa) */
 function renderConfigEntrada(){
   const el=document.getElementById('cfgEntradaBody'); if(!el) return;
@@ -2743,6 +2805,7 @@ async function salvarLancamentoIA(l){
   const vp=l.valorTipo==='parcela'?Number(l.valor):round2(Number(l.valor)/n), m0=cartao?mesFaturaCartao(cartao,data):data.slice(0,7), hoje=todayKey();
   const forma=cartao?(state.formas.find(f=>normalizar(f.nome).includes('credito'))||{}).id:l.formaPagamentoId;
   const base={descricao:l.descricao,categoriaId:l.categoriaId||null,subcategoria:l.subcategoria||'',tipoId:l.tipoId||null,classeId:l.classeId||null,essencialidade:l.essencialidade||null,contaId:pt==='conta'?pid:null,cartaoId:cartao?cartao.id:null,formaPagamentoId:forma||null,vencimento:cartao?(cartao.diaVencimento||null):null};
+  if(l.importChave) base.importChave=l.importChave;
   const pago=m=>monthOrder(m)<monthOrder(hoje)||(m===hoje&&!cartao&&data<=hojeISO());
   if(n===1) return addDoc(col('despesas'),{...base,valor:vp,mes:m0,pago:pago(m0)});
   const parc=genId();

@@ -213,7 +213,7 @@ function renderSaldoTotal(){
   el.className = 'val mono ' + (total>=0?'pos':'neg');
   const proj = total + netPrev(()=>true), ep = document.getElementById('saldoProjDisplay');
   if(ep){ ep.textContent = fmt(proj); ep.style.color = proj>=0?'var(--emerald)':'var(--rose)'; }
-  renderInicio();
+  renderInicio(); renderPlano();
 }
  
 /* ---------- DESPESAS ---------- */
@@ -2309,7 +2309,7 @@ function animarNumero(el,v){
   requestAnimationFrame(function f(t){ const p=Math.min((t-t0)/500,1), e=1-Math.pow(1-p,3); el.textContent=fmt(de+(v-de)*e); if(p<1) requestAnimationFrame(f); });
 }
 function organizarDashboards(){
-  const L=[['Resumo do período',12,0],['Renda × Gastos',8,1],['Gastos por categoria',4,2],['Análise por dimensão',12,3],['Comprometimento',12,4],['Orçamento por categoria',6,5],['Potencial de economia',6,6],['Regra 50/30/20',6,7],['Ranking de gastos',6,8],['Progressão',12,9]];
+  const L=[['Plano — quanto posso gastar',12,-1],['Resumo do período',12,0],['Renda × Gastos',8,1],['Gastos por categoria',4,2],['Análise por dimensão',12,3],['Comprometimento',12,4],['Orçamento por categoria',6,5],['Potencial de economia',6,6],['Regra 50/30/20',6,7],['Ranking de gastos',6,8],['Progressão',12,9]];
   document.querySelectorAll('#view-dashboards > .card').forEach(c=>{
     const t=c.querySelector('.card-title').textContent;
     if(t.includes('Receitas x Despesas por mês')){ c.style.display='none'; return; }
@@ -2581,12 +2581,13 @@ function initInicio(){
   const pts=Array.from({length:14},(_,i)=>{ const c=PAL[i%PAL.length], z=4+(i*5)%9; return `<i class="pt" style="left:${(i*83+11)%96}%;width:${z}px;height:${z}px;animation-duration:${9+(i*3)%8}s;animation-delay:-${(i*2.3)%11}s;background:${c};box-shadow:0 0 14px ${c}"></i>`; }).join('');
   el.innerHTML=`<div class="hero" id="hero">${pts}<i class="ring r1"></i><i class="ring r2"></i>
     <div class="hero-top"><div class="hero-brand">${logoSVG('hbr',false)}COFRE</div><div class="hero-mes" id="heroMes"></div></div>
-    <div class="hero-k">SALDO REAL</div><div class="hero-num" id="heroNum">R$ 0,00</div><div class="hero-proj" id="heroProj"></div><div class="meter" id="heroMeter"></div></div>
+    <div class="hero-k">PODE GASTAR ESTE MÊS</div><div class="hero-num" id="heroNum">R$ 0,00</div><div class="hero-proj" id="heroProj"></div><div class="meter" id="heroMeter"></div></div>
     <div class="acoes"><button class="ac ac-d" id="acDesp"><b>−</b>Despesa</button>
       <button class="mic-hero" id="acMic" aria-label="Falar ou escrever um gasto"><svg viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4M8 22h8"/></svg><span>✨</span></button>
       <button class="ac ac-r" id="acRec"><b>+</b>Receita</button></div>
     <div class="acoes-lbl">toque no microfone e fale: “gastei 40 no mercado no débito”</div>
     <div id="instBanner"></div>
+    <div class="sec"><h3>Seu plano</h3><div id="planoInicio"></div></div>
     <div class="sec reveal"><h3>Radar de vencimentos</h3><div class="radar" id="radar"></div></div>
     <div class="sec reveal"><h3>Mês em números</h3><div class="chips" id="chips"></div></div>
     <div class="sec reveal"><h3>Maiores gastos do mês</h3><div id="topMes"></div></div>
@@ -2602,10 +2603,10 @@ function initInicio(){
 }
 function renderInicio(){
   const n=document.getElementById('heroNum'); if(!n) return;
-  const mes=todayKey(), total=state.contas.reduce((s,c)=>s+saldoConta(c.id),0), proj=total+netPrev(()=>true);
-  animarNumero(n,total); n.classList.toggle('neg',total<0);
+  const mes=todayKey(), p=renderPlano();
+  animarNumero(n,p.podeGastar); n.classList.toggle('neg',p.podeGastar<0);
   document.getElementById('heroMes').textContent=monthLabel(mes);
-  document.getElementById('heroProj').innerHTML=`projetado <b style="color:${proj>=0?'#7dffd9':'#ff9aa9'}">${fmt(proj)}</b> após tudo que está lançado`;
+  document.getElementById('heroProj').innerHTML=`<b>${fmt(p.porDia)}</b> por dia até dia ${p.ult} • saldo nas contas <b style="color:${p.saldo>=0?'#7dffd9':'#ff9aa9'}">${fmt(p.saldo)}</b>`;
   const S=(a,f)=>a.filter(f).reduce((s,x)=>s+Number(x.valor||0),0);
   const rr=S(state.receitas,r=>r.mes===mes&&receitaRecebida(r)), rp=S(state.receitas,r=>r.mes===mes&&!receitaRecebida(r)), dr=S(state.despesas,d=>d.mes===mes&&d.pago), dp=S(state.despesas,d=>d.mes===mes&&!d.pago);
   const renda=rr+rp, desp=dr+dp, base=Math.max(renda,desp,1), pct=renda>0?desp/renda*100:0;
@@ -2615,6 +2616,59 @@ function renderInicio(){
   document.getElementById('radar').innerHTML=vencLista.slice(0,8).map((x,i)=>`<div class="rc ${x.data<hoje?'atr':''}" style="--r:${i%2?1.6:-1.6}deg"><em>${x.data.getDate()}</em><span>${x.data.toLocaleDateString('pt-BR',{month:'short'}).replace('.','')}</span><p>${esc(x.desc)}</p><b>${fmt(x.valor)}</b>${x.data<hoje?'<u>atrasada</u>':''}</div>`).join('')||'<div class="empty-msg" style="width:100%">Nada vencendo nos próximos 14 dias 🎉</div>';
   const top=state.despesas.filter(d=>d.mes===mes).sort((a,b)=>b.valor-a.valor).slice(0,5), mx=top[0]?Number(top[0].valor):1;
   document.getElementById('topMes').innerHTML=top.map(d=>{ const c=byId(state.categorias,d.categoriaId); return `<div class="tp"><span class="tp-i">${c?c.icone:'💳'}</span><div><p>${esc(d.descricao)}</p><i style="width:${Math.max(8,d.valor/mx*100)}%"></i></div><b>${fmt(d.valor)}</b></div>`; }).join('')||'<div class="empty-msg">Nenhuma despesa neste mês ainda.</div>';
+}
+
+/* ---------- Plano: quanto posso gastar, dívidas, a receber ---------- */
+/* Tudo calculado a partir do que já está lançado (despesas, receitas, contas, cartões).
+   Gastos do dia a dia que ainda não foram lançados não entram aqui. */
+function calcPlano(){
+  const hoje=todayKey(), ho=monthOrder(hoje), V=x=>Number(x.valor||0), S=(a,f)=>a.filter(f).reduce((s,x)=>s+V(x),0);
+  const saldo=state.contas.reduce((s,c)=>s+saldoConta(c.id),0);
+  // até o fim deste mês (inclui o que ficou atrasado de meses anteriores)
+  const aReceberMes=S(state.receitas,r=>!receitaRecebida(r)&&monthOrder(r.mes)<=ho);
+  const aPagarMes=S(state.despesas,d=>!d.pago&&monthOrder(d.mes)<=ho);
+  const podeGastar=saldo+aReceberMes-aPagarMes;
+  const d=new Date(), ult=new Date(d.getFullYear(),d.getMonth()+1,0).getDate(), dias=ult-d.getDate()+1;
+  // dívidas: cartão (compras já feitas; recorrências futuras no cartão não contam) + parcelados fora do cartão
+  const abertas=state.despesas.filter(x=>!x.pago);
+  const cartaoAtual=S(abertas,x=>x.cartaoId&&monthOrder(x.mes)<=ho);
+  const cartaoFut=S(abertas,x=>x.cartaoId&&monthOrder(x.mes)>ho&&!x.recorrenciaId);
+  const parcSemCartao=S(abertas,x=>!x.cartaoId&&x.parcelamentoId);
+  const dividaItens=abertas.filter(x=>(x.cartaoId&&(monthOrder(x.mes)<=ho||!x.recorrenciaId))||(!x.cartaoId&&x.parcelamentoId));
+  const quita=dividaItens.reduce((m,x)=>!m||monthOrder(x.mes)>monthOrder(m)?x.mes:m,null);
+  // a receber nos próximos meses
+  const rec=(a,b)=>S(state.receitas,r=>!receitaRecebida(r)&&monthOrder(r.mes)>=ho+a&&monthOrder(r.mes)<=ho+b);
+  // saldo projetado no fim de cada mês (12 meses)
+  let acc=saldo+netPrev(m=>monthOrder(m)<ho); const proj=[];
+  for(let i=0;i<12;i++){ const m=addMonths(hoje,i); acc+=netPrev(x=>x===m); proj.push({m,saldo:acc}); }
+  const menor=proj.reduce((a,b)=>b.saldo<a.saldo?b:a,proj[0]), negativo=proj.find(x=>x.saldo<0);
+  return {hoje,saldo,aReceberMes,aPagarMes,podeGastar,dias,ult,porDia:Math.max(0,podeGastar)/dias,
+    divida:{total:cartaoAtual+cartaoFut+parcSemCartao,cartaoAtual,cartaoFut,parcSemCartao,quita},
+    receber:{mes:aReceberMes,prox3:rec(1,3),prox12:rec(1,12)},menor,negativo};
+}
+function planoTilesHtml(p){
+  const L=(a,b,c)=>`<div class="pl-l"><span>${a}</span><b class="mono"${c?` style="color:${c}"`:''}>${b}</b></div>`;
+  const D=p.divida;
+  return `<div class="plano-grid">
+    <div class="pl-t" style="--c:var(--violet)"><small>Dívidas</small><strong class="mono">${fmt(D.total)}</strong>
+      ${L('Cartões, fatura atual',fmt(D.cartaoAtual))}${L('Cartões, próximas faturas',fmt(D.cartaoFut))}${D.parcSemCartao?L('Parcelados fora do cartão',fmt(D.parcSemCartao)):''}
+      <p>${D.total?`Quita tudo em ${monthLabel(D.quita)}`:'Nenhuma dívida lançada'}</p></div>
+    <div class="pl-t" style="--c:var(--emerald)"><small>A receber</small><strong class="mono">${fmt(p.receber.mes+p.receber.prox12)}</strong>
+      ${L('Até o fim deste mês',fmt(p.receber.mes))}${L('Próximos 3 meses',fmt(p.receber.prox3))}${L('Próximos 12 meses',fmt(p.receber.prox12))}<p>Receitas previstas e ainda não recebidas</p></div>
+    <div class="pl-t" style="--c:${p.menor.saldo<0?'var(--rose)':'var(--blue)'}"><small>Menor saldo previsto</small><strong class="mono">${fmt(p.menor.saldo)}</strong>
+      <p>${p.negativo?`⚠️ O saldo fica negativo no fim de ${monthLabel(p.negativo.m)}. Reveja gastos ou antecipe receitas.`:`No fim de ${monthLabel(p.menor.m)}, contando os próximos 12 meses`}</p></div>
+    <div class="pl-t" style="--c:var(--amber)"><small>Como chegamos no "pode gastar"</small>
+      ${L('Saldo nas contas agora',fmt(p.saldo))}${L('+ A receber até o fim do mês',fmt(p.aReceberMes),'var(--emerald)')}${L('− A pagar até o fim do mês',fmt(p.aPagarMes),'var(--rose)')}${L('= Pode gastar',fmt(p.podeGastar),p.podeGastar<0?'var(--rose)':'var(--text-primary)')}
+      <p>Contas e faturas atrasadas entram no "a pagar". Gastos do dia a dia que você ainda não lançou não entram.</p></div>
+  </div>`;
+}
+function renderPlano(){
+  const p=calcPlano();
+  const dash=document.getElementById('dashPlanoBody');
+  if(dash) dash.innerHTML=`<div class="plano-top"><div><small>Pode gastar este mês</small><strong class="mono" style="color:${p.podeGastar<0?'var(--rose)':'var(--emerald)'}">${fmt(p.podeGastar)}</strong></div><div><small>Por dia, até dia ${p.ult}</small><strong class="mono">${fmt(p.porDia)}</strong></div></div>`+planoTilesHtml(p);
+  const ini=document.getElementById('planoInicio');
+  if(ini) ini.innerHTML=planoTilesHtml(p);
+  return p;
 }
 
 /* ---------- Logo do app (mesma do ícone) ---------- */

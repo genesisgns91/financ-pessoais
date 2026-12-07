@@ -310,26 +310,22 @@ function renderDespesas(){
       e.stopPropagation();
       const d = byId(state.despesas, el.dataset.delDespesa);
       if(d && d.parcelamentoId){
-        const todas = confirm('Esta despesa faz parte de uma compra parcelada.\n\nOK = excluir TODAS as parcelas\nCancelar = excluir só esta parcela');
-        if(todas){
-          const serie = state.despesas.filter(x=>x.parcelamentoId===d.parcelamentoId);
-          if(confirm(`Excluir as ${serie.length} parcelas desta compra?`)){
-            for(const item of serie) await deleteDoc(dref('despesas', item.id));
-            toast('Parcelas excluídas.');
-          }
-        } else if(confirm('Excluir apenas esta parcela?')){
+        const serie = state.despesas.filter(x=>x.parcelamentoId===d.parcelamentoId);
+        const op = await escolher('Excluir parcela', 'Esta despesa faz parte de uma compra parcelada.', [['esta','Excluir só esta parcela'],['todas',`Excluir as ${serie.length} parcelas`,'perigo']]);
+        if(op==='todas'){
+          for(const item of serie) await deleteDoc(dref('despesas', item.id));
+          toast('Parcelas excluídas.');
+        } else if(op==='esta'){
           await deleteDoc(dref('despesas', d.id));
           toast('Parcela excluída.');
         }
       } else if(d && d.recorrenciaId){
-        const futuras = confirm('Esta despesa faz parte de uma recorrência mensal.\n\nOK = excluir este mês e todos os futuros iguais\nCancelar = excluir só este mês');
-        if(futuras){
-          const serie = state.despesas.filter(x=>x.recorrenciaId===d.recorrenciaId && monthOrder(x.mes)>=monthOrder(d.mes));
-          if(confirm(`Excluir ${serie.length} lançamento${serie.length!==1?'s':''} (este mês e os futuros)?`)){
-            for(const item of serie) await deleteDoc(dref('despesas', item.id));
-            toast('Recorrência futura excluída.');
-          }
-        } else if(confirm('Excluir apenas este mês?')){
+        const serie = state.despesas.filter(x=>x.recorrenciaId===d.recorrenciaId && monthOrder(x.mes)>=monthOrder(d.mes));
+        const op = await escolher('Excluir despesa mensal', 'Esta despesa se repete todo mês.', [['este','Excluir só este mês'],['futuras',`Excluir este mês e os próximos (${serie.length})`,'perigo']]);
+        if(op==='futuras'){
+          for(const item of serie) await deleteDoc(dref('despesas', item.id));
+          toast('Recorrência futura excluída.');
+        } else if(op==='este'){
           await deleteDoc(dref('despesas', d.id));
           toast('Despesa excluída.');
         }
@@ -1407,8 +1403,9 @@ function openDespesaModal(id, defaultMes){
       };
  
       if(d.parcelamentoId){
-        const aplicarTodas = confirm('Esta despesa faz parte de uma compra parcelada.\n\nOK = aplicar esta alteração em TODAS as parcelas desta compra\nCancelar = aplicar somente nesta parcela');
-        if(aplicarTodas){
+        const op = await escolher('Salvar alteração', 'Esta despesa faz parte de uma compra parcelada.', [['esta','Só nesta parcela'],['todas','Em todas as parcelas']]);
+        if(!op){ document.getElementById('mSave').disabled=false; return; }
+        if(op==='todas'){
           const serie = state.despesas.filter(x=>x.parcelamentoId===d.parcelamentoId);
           await Promise.all(serie.map(item=>updateDoc(dref('despesas', item.id), {
             ...camposComuns,
@@ -1420,7 +1417,9 @@ function openDespesaModal(id, defaultMes){
           toast('Despesa salva.');
         }
       } else if(d.recorrenciaId){
-        const aplicarFuturas = confirm('Esta despesa faz parte de uma recorrência mensal.\n\nOK = aplicar esta alteração neste mês e em todos os futuros da mesma recorrência\nCancelar = aplicar somente neste mês');
+        const op = await escolher('Salvar alteração', 'Esta despesa se repete todo mês.', [['este','Só neste mês'],['futuras','Neste mês e nos próximos']]);
+        if(!op){ document.getElementById('mSave').disabled=false; return; }
+        const aplicarFuturas = op==='futuras';
         if(aplicarFuturas){
           const serie = state.despesas.filter(x=>x.recorrenciaId===d.recorrenciaId && monthOrder(x.mes)>=monthOrder(d.mes));
           await Promise.all(serie.map(item=>updateDoc(dref('despesas', item.id), camposComuns)));
@@ -1735,7 +1734,7 @@ function openMesRetroModal(){
 }
  
 /* ---------- eventos gerais / navegação ---------- */
-let activeTab = 'despesas';
+let activeTab = 'inicio'; document.body.dataset.tab='inicio';
 document.querySelectorAll('nav.tabs button').forEach(btn=>{
   if(!btn.dataset.tab) return;
   btn.addEventListener('click', ()=>{
@@ -3019,11 +3018,46 @@ async function receberCompartilhado(){
 }
 let arquivoPendente=null;
 
+/* ---------- Escolha com botões claros (no lugar de "OK/Cancelar") ---------- */
+function escolher(titulo,texto,opcoes){
+  return new Promise(ok=>{
+    const ov=document.createElement('div'); ov.className='escolha-ov';
+    ov.innerHTML=`<div class="escolha" role="dialog" aria-modal="true"><h4>${esc(titulo)}</h4>${texto?`<p>${esc(texto)}</p>`:''}
+      ${opcoes.map(([v,l,tipo])=>`<button class="btn ${tipo==='perigo'?'btn-danger-outline':'btn-ghost'}" data-v="${esc(v)}">${esc(l)}</button>`).join('')}
+      <button class="btn btn-icon escolha-x" data-v="">Cancelar</button></div>`;
+    const fim=v=>{ ov.remove(); ok(v||null); };
+    ov.addEventListener('click',e=>{ const b=e.target.closest('[data-v]'); if(b) fim(b.dataset.v); else if(e.target===ov) fim(null); });
+    document.body.appendChild(ov);
+  });
+}
+/* ---------- Botão central "+" (celular): todas as formas de lançar ---------- */
+function abrirAcoesLancar(){
+  openModal(`<div class="modal-head"><h3>Lançar</h3><button class="btn btn-icon" id="mClose">${svgIcon('x')}</button></div>`+[
+    ['voz','🎙️','Falar ou escrever','“gastei 40 no mercado no débito”'],
+    ['despesa','➖','Nova despesa','Preencher à mão'],
+    ['receita','➕','Nova receita','Salário, Pix recebido…'],
+    ['conferir','📥','A conferir',(state.entrada.length?state.entrada.length+' para confirmar • ':'')+'colar notificação ou SMS'],
+    ['extrato','📄','Importar extrato','OFX ou CSV do banco ou do cartão'],
+    ['divida','💸','Dívida ou empréstimo','Parcelas que você deve']
+  ].map(([a,i,n,d])=>`<button class="mais-it" data-acao="${a}"><span>${i}</span><b>${n}</b><small>${esc(d)}</small></button>`).join('').replace(/^/,'<div class="acoes-grid">')+'</div>');
+  document.getElementById('mClose').addEventListener('click',closeModal);
+  modalBox.querySelectorAll('[data-acao]').forEach(b=>b.addEventListener('click',()=>{
+    const a=b.dataset.acao; closeModal();
+    if(a==='voz'){ openIAModal(); setTimeout(()=>{ const m=document.getElementById('iaMic'); if(m) m.click(); },150); }
+    else if(a==='despesa') openDespesaModal(null,todayKey());
+    else if(a==='receita') openReceitaModal(null);
+    else if(a==='conferir') openEntradaModal();
+    else if(a==='extrato'){ openEntradaModal(); const d=[...modalBox.querySelectorAll('.en-colar')][1]; if(d) d.open=true; }
+    else if(a==='divida') openDividaModal(null,'devo');
+  }));
+}
+document.querySelector('nav.tabs [data-acao-mais]').addEventListener('click',abrirAcoesLancar);
+
 /* ---------- Início (mobile) ---------- */
 let vencLista=[];
 function irPara(t){ const b=document.querySelector(`nav.tabs button[data-tab="${t}"]`); if(b) b.click(); }
 function abrirMais(){
-  openModal(`<div class="modal-head"><h3>Mais</h3><button class="btn btn-icon" id="mClose">${svgIcon('x')}</button></div>`+[['dashboards','📊','Dashboard','Gráficos e indicadores'],['contas','🏦','Contas e dívidas','Saldos, metas, dívidas, a receber'],['config','⚙️','Configurações','Categorias, IA, backup']].map(([t,i,n,d])=>`<button class="mais-it" data-go="${t}"><span>${i}</span><b>${n}</b><small>${d}</small></button>`).join(''));
+  openModal(`<div class="modal-head"><h3>Mais</h3><button class="btn btn-icon" id="mClose">${svgIcon('x')}</button></div>`+[['cartoes','💳','Cartões','Faturas e limites'],['dashboards','📊','Dashboard','Gráficos e indicadores'],['contas','🏦','Contas e dívidas','Saldos, metas, dívidas, a receber'],['config','⚙️','Configurações','Categorias, IA, backup']].map(([t,i,n,d])=>`<button class="mais-it" data-go="${t}"><span>${i}</span><b>${n}</b><small>${d}</small></button>`).join(''));
   document.getElementById('mClose').addEventListener('click',closeModal);
   modalBox.querySelectorAll('[data-go]').forEach(b=>b.addEventListener('click',()=>{ closeModal(); irPara(b.dataset.go); }));
 }
@@ -3226,7 +3260,7 @@ function logoSVG(id,ticks){
 document.querySelectorAll('.brand-mark').forEach(el=>{ const g=!!el.closest('#loginGate'); el.innerHTML=logoSVG(g?'lgn':'hdr',g); });
 
 initInicio(); renderInicio();
-if(matchMedia('(max-width:720px)').matches) irPara('inicio');
+irPara('inicio');
 
 
 /* ---------- Abertura: fecha quando o app e os dados estiverem prontos ---------- */

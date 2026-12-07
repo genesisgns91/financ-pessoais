@@ -166,4 +166,3 @@
   .atalhos{ display:grid; grid-template-columns:repeat(3,1fr); gap:10px; } .atalhos button,.mais-it{ all:unset; cursor:pointer; box-sizing:border-box; display:flex; flex-direction:column; gap:6px; padding:16px 12px; border-radius:20px 6px 20px 6px; background:rgba(255,255,255,.06); border:1px solid rgba(255,255,255,.09); font-size:22px; }
   .atalhos button:nth-child(2){ border-radius:6px 20px 6px 20px; margin-top:10px; } .atalhos span,.mais-it b{ font:700 13px 'Sora',sans-serif; } .mais-it{ margin-bottom:10px; } .mais-it small{ font-size:12px; color:var(--text-muted); }
   .atalhos button:active,.mais-it:active{ transform:scale(.96); }
-  @media(min-width:721px){ #view-inicio{ display:none !important; } }

@@ -25,7 +25,7 @@ const dref = (...p)=>doc(db,'users',uid,...p);
 /* ---------- estado em memória ---------- */
 const state = {
   categorias: [], tipos: [], classes: [], contas: [], formas: [], cartoes: [],
-  despesas: [], receitas: [], transferencias: [], metas: [], ia: {}, config: { mesesRetroativos: [] }
+  despesas: [], receitas: [], transferencias: [], metas: [], dividas: [], ia: {}, config: { mesesRetroativos: [] }
 };
 const openMonths = new Set();
 const openInvoices = new Set();
@@ -185,6 +185,7 @@ listen('despesas','despesas', ()=>{ splashPronto('dados'); renderDespesas(); ren
 listen('receitas','receitas', ()=>{ renderReceitas(); renderContas(); renderSaldoTotal(); renderDashboards(); });
 listen('transferencias','transferencias', ()=>{ renderContas(); renderSaldoTotal(); renderDashboards(); });
 listen('metas','metas', ()=>{ renderContas(); });
+listen('dividas','dividas', ()=>{ renderDividas(); renderSaldoTotal(); });
  
 seedIfEmpty();
 }
@@ -214,7 +215,7 @@ function renderSaldoTotal(){
   el.className = 'val mono ' + (total>=0?'pos':'neg');
   const proj = total + netPrev(()=>true), ep = document.getElementById('saldoProjDisplay');
   if(ep){ ep.textContent = fmt(proj); ep.style.color = proj>=0?'var(--emerald)':'var(--rose)'; }
-  renderInicio(); renderPlano();
+  renderInicio(); renderPlano(); renderDividas();
 }
  
 /* ---------- DESPESAS ---------- */
@@ -1896,7 +1897,7 @@ document.getElementById('btnLogin').addEventListener('click',async()=>{
     else if(!['auth/popup-closed-by-user','auth/cancelled-popup-request'].includes(e.code)) toast('Falha no login: '+e.code); }
 });
 document.getElementById('btnLogout').addEventListener('click',()=>{ if(confirm('Sair da conta?')) signOut(auth).then(()=>location.reload()); });
-const COLS={categorias:'categorias',tipos:'tipos',classes:'classes',contas:'contas',formas:'formasPagamento',cartoes:'cartoes',despesas:'despesas',receitas:'receitas',transferencias:'transferencias',metas:'metas'};
+const COLS={categorias:'categorias',tipos:'tipos',classes:'classes',contas:'contas',formas:'formasPagamento',cartoes:'cartoes',despesas:'despesas',receitas:'receitas',transferencias:'transferencias',metas:'metas',dividas:'dividas'};
 const BACKUP_VERSAO=2;
 document.getElementById('btnExport').addEventListener('click',()=>{
   const data={versao:BACKUP_VERSAO, exportadoEm:new Date().toISOString(), ...Object.fromEntries(Object.keys(COLS).map(k=>[k,state[k]||[]])),
@@ -2212,6 +2213,118 @@ document.getElementById('btnTransf').addEventListener('click',openTransfModal);
 document.getElementById('btnNovaMeta').addEventListener('click',()=>openMetaModal(null));
 if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(()=>{});
 
+
+/* ---------- Dívidas, empréstimos e valores a receber de pessoas ---------- */
+/* Coleção "dividas": {lado:'devo'|'receber', nome, pessoa, valorTotal, parcelas, valorParcela, primeiroMes, diaVencimento,
+   contaId, categoriaId, juros, obs}. Com parcelas, cada parcela vira uma despesa (devo) ou receita (receber) com dividaId,
+   e entra sozinha no saldo, nos vencimentos e na projeção. Sem parcelas, vale o valorTotal (pagamentos o reduzem). */
+function infoDivida(v){
+  const arr=v.lado==='receber'?state.receitas:state.despesas, feito=x=>v.lado==='receber'?receitaRecebida(x):!!x.pago;
+  const its=arr.filter(x=>x.dividaId===v.id).sort((a,b)=>monthOrder(a.mes)-monthOrder(b.mes));
+  if(Number(v.parcelas)>0){
+    const ab=its.filter(x=>!feito(x));
+    return {restante:ab.reduce((s,x)=>s+Number(x.valor||0),0), pagas:its.length-ab.length, total:its.length, fim:ab.length?ab[ab.length-1].mes:null, proxima:ab[0]||null};
+  }
+  return {restante:Number(v.valorTotal||0), pagas:0, total:0, fim:null, proxima:null};
+}
+function renderDividas(){
+  ['devo','receber'].forEach(lado=>{
+    const el=document.getElementById(lado==='devo'?'dividasBody':'receberBody'); if(!el) return;
+    const lista=state.dividas.filter(v=>v.lado===lado).map(v=>({v,i:infoDivida(v)})).sort((a,b)=>b.i.restante-a.i.restante);
+    const tot=lista.reduce((s,x)=>s+x.i.restante,0);
+    el.innerHTML=(lista.length?`<div class="receita-group-head"><span>${lado==='devo'?'Total que você deve':'Total que te devem'}</span><span class="mono">${fmt(tot)}</span></div>`:'')+lista.map(({v,i})=>{
+      const quem=v.pessoa?` • ${esc(v.pessoa)}`:'', quitada=i.restante<=0.005;
+      const det=Number(v.parcelas)>0
+        ?`${i.pagas}/${i.total} ${lado==='devo'?'pagas':'recebidas'} • ${fmt(v.valorParcela)}/mês${i.fim?' • até '+monthLabel(i.fim):''}`
+        :'Sem parcelas'+(v.juros?` • juros ${String(v.juros).replace('.',',')}% a.m.`:'');
+      const pct=Number(v.parcelas)>0&&i.total?i.pagas/i.total*100:0;
+      return `<div class="cfg-item"><div class="cfg-item-head"><div class="name">${esc(v.nome)}<span style="color:var(--text-muted);font-weight:400">${quem}</span></div>
+        ${!(Number(v.parcelas)>0)&&!quitada?`<button class="btn btn-ghost btn-sm" data-pagar-divida="${v.id}">${lado==='devo'?'Registrar pagamento':'Registrar recebimento'}</button>`:''}
+        <button class="btn btn-icon" data-edit-divida="${v.id}">${svgIcon('edit')}</button><button class="btn btn-icon" data-del-divida="${v.id}" style="color:var(--rose)">${svgIcon('trash')}</button></div>
+        ${Number(v.parcelas)>0?`<div class="limit-bar-track"><div class="limit-bar-fill" style="width:${pct}%"></div></div>`:''}
+        <div class="limit-row"><span>${det}</span><span class="mono" style="color:${quitada?'var(--emerald)':(lado==='devo'?'var(--violet)':'var(--emerald)')}">${quitada?'✓ quitada':'resta '+fmt(i.restante)}</span></div>
+        ${v.obs?`<div style="font-size:11.5px;color:var(--text-muted);margin-top:4px">${esc(v.obs)}</div>`:''}</div>`;
+    }).join('')||`<div class="empty-msg">${lado==='devo'?'Nenhuma dívida ou empréstimo cadastrado. Faturas e parcelados no cartão já são contados sozinhos.':'Ninguém te devendo por aqui.'}</div>`;
+    el.querySelectorAll('[data-edit-divida]').forEach(b=>b.addEventListener('click',()=>openDividaModal(b.dataset.editDivida)));
+    el.querySelectorAll('[data-del-divida]').forEach(b=>b.addEventListener('click',()=>excluirDivida(b.dataset.delDivida)));
+    el.querySelectorAll('[data-pagar-divida]').forEach(b=>b.addEventListener('click',()=>pagarDivida(b.dataset.pagarDivida)));
+  });
+}
+async function excluirDivida(id){
+  const v=byId(state.dividas,id); if(!v) return;
+  const nomeCol=v.lado==='receber'?'receitas':'despesas', arr=v.lado==='receber'?state.receitas:state.despesas;
+  const abertas=arr.filter(x=>x.dividaId===id&&!(v.lado==='receber'?receitaRecebida(x):x.pago));
+  if(!confirm(`Excluir "${v.nome}"?`+(abertas.length?`\n\nAs ${abertas.length} parcela(s) em aberto também serão excluídas. As já ${v.lado==='receber'?'recebidas':'pagas'} continuam no histórico.`:''))) return;
+  const b=writeBatch(db); abertas.forEach(x=>b.delete(dref(nomeCol,x.id))); b.delete(dref('dividas',id)); await b.commit();
+  toast('Excluído.');
+}
+async function pagarDivida(id){
+  const v=byId(state.dividas,id); if(!v) return;
+  const resta=Number(v.valorTotal||0), val=Number(String(prompt(`Valor ${v.lado==='devo'?'pago':'recebido'} (R$). Resta ${fmt(resta)}:`)||'').replace(/\./g,'').replace(',','.'));
+  if(!(val>0)) return;
+  const conta=v.contaId||(state.contas[0]||{}).id, mes=todayKey(), b=writeBatch(db);
+  if(v.lado==='devo') b.set(doc(col('despesas')),{descricao:'Pagamento: '+v.nome,valor:round2(val),mes,contaId:conta||null,pago:true,categoriaId:v.categoriaId||null,dividaPagamentoId:id});
+  else b.set(doc(col('receitas')),{descricao:'Recebido: '+v.nome,valor:round2(val),mes,contaId:conta||null,recebido:true,dividaPagamentoId:id});
+  b.update(dref('dividas',id),{valorTotal:round2(Math.max(0,resta-val))});
+  await b.commit(); toast('Registrado.');
+}
+function openDividaModal(id,ladoNovo){
+  const v=id?byId(state.dividas,id):null, lado=v?v.lado:(ladoNovo||'devo'), comParc=v?Number(v.parcelas)>0:false;
+  const titulo=v?(lado==='devo'?'Editar dívida':'Editar valor a receber'):(lado==='devo'?'Nova dívida ou empréstimo':'Novo valor a receber');
+  openModal(`<div class="modal-head"><h3>${titulo}</h3><button class="btn btn-icon" id="mClose">${svgIcon('x')}</button></div>
+    <div class="form-grid">
+      <div class="field full"><label>Descrição</label><input id="dvNome" value="${v?esc(v.nome):''}" placeholder="${lado==='devo'?'Ex: Empréstimo consignado, financiamento do carro':'Ex: Empréstimo para o João'}"></div>
+      <div class="field"><label>${lado==='devo'?'Credor (banco ou pessoa)':'Quem te deve'}</label><input id="dvPessoa" value="${v?esc(v.pessoa||''):''}"></div>
+      <div class="field"><label>Conta ${lado==='devo'?'que paga':'que recebe'}</label><select id="dvConta">${optionsHtml(state.contas,v?v.contaId:null)}</select></div>
+      ${lado==='devo'?`<div class="field"><label>Categoria (opcional)</label><select id="dvCat"><option value="">—</option>${optionsHtml(state.categorias,v?v.categoriaId:null)}</select></div>
+      <div class="field"><label>Juros (% ao mês, opcional)</label><input id="dvJuros" type="number" step="0.01" value="${v&&v.juros?v.juros:''}"></div>`:''}
+      ${v?(comParc?`<div class="field full"><div class="dash-hint">Parcelado em ${v.parcelas}x de ${fmt(v.valorParcela)}. Para mudar valor ou data de uma parcela, edite-a na lista de ${lado==='devo'?'despesas':'receitas'}.</div></div>`
+          :`<div class="field full"><label>Valor que ainda falta (R$)</label><input id="dvTotal" type="number" step="0.01" value="${v.valorTotal||0}"></div>`)
+      :`<div class="field full"><label>Como é pago</label><select id="dvModo"><option value="parc">Em parcelas mensais</option><option value="livre">Sem parcelas fixas (só o saldo)</option></select></div>
+      <div class="field dv-parc"><label>Parcelas que faltam</label><input id="dvParcelas" type="number" min="1" max="480" value="12"></div>
+      <div class="field dv-parc"><label>Valor da parcela (R$)</label><input id="dvValorParc" type="number" step="0.01"></div>
+      <div class="field dv-parc"><label>Primeira parcela que falta</label><input id="dvMes" type="month" value="${todayKey()}"></div>
+      <div class="field dv-parc"><label>Dia do vencimento</label><input id="dvDia" type="number" min="1" max="31" placeholder="Ex: 10"></div>
+      <div class="field dv-livre" style="display:none"><label>Valor que ainda falta (R$)</label><input id="dvTotalNovo" type="number" step="0.01"></div>`}
+      <div class="field full"><label>Observação (opcional)</label><input id="dvObs" value="${v?esc(v.obs||''):''}"></div>
+    </div>
+    <div class="modal-actions"><button class="btn btn-ghost" id="mCancel">Cancelar</button><button class="btn btn-primary" id="mSave">Salvar</button></div>`);
+  const $=i=>document.getElementById(i);
+  $('mClose').addEventListener('click',closeModal); $('mCancel').addEventListener('click',closeModal);
+  if(!v) $('dvModo').addEventListener('change',e=>{ const p=e.target.value==='parc'; modalBox.querySelectorAll('.dv-parc').forEach(n=>n.style.display=p?'':'none'); modalBox.querySelectorAll('.dv-livre').forEach(n=>n.style.display=p?'none':''); });
+  $('mSave').addEventListener('click',async()=>{
+    const base={lado, nome:$('dvNome').value.trim(), pessoa:$('dvPessoa').value.trim(), contaId:$('dvConta').value||null, obs:$('dvObs').value.trim()};
+    if(lado==='devo'){ base.categoriaId=$('dvCat').value||null; base.juros=Number($('dvJuros').value)||0; }
+    if(!base.nome){ toast('Informe a descrição.'); return; }
+    if(v){
+      if(!comParc) base.valorTotal=round2(Math.max(0,Number($('dvTotal').value)||0));
+      await updateDoc(dref('dividas',id),base);
+      if(comParc){ // mantém descrição e conta das parcelas em aberto alinhadas
+        const nomeCol=lado==='receber'?'receitas':'despesas', arr=lado==='receber'?state.receitas:state.despesas, b=writeBatch(db);
+        arr.filter(x=>x.dividaId===id&&!(lado==='receber'?receitaRecebida(x):x.pago)).forEach(x=>b.update(dref(nomeCol,x.id),{descricao:`${base.nome} (${x.parcelaAtual}/${x.parcelaTotal})`,contaId:base.contaId}));
+        await b.commit();
+      }
+      closeModal(); toast('Salvo.'); return;
+    }
+    if($('dvModo').value==='livre'){
+      const t=Number($('dvTotalNovo').value)||0; if(!(t>0)){ toast('Informe o valor que falta.'); return; }
+      await addDoc(col('dividas'),{...base,parcelas:0,valorTotal:round2(t),criadoEm:Date.now()}); closeModal(); toast('Cadastrado.'); return;
+    }
+    const n=Math.round(Number($('dvParcelas').value)||0), vp=round2(Number($('dvValorParc').value)||0), m0=$('dvMes').value||todayKey(), dia=Number($('dvDia').value)||null;
+    if(!(n>0)||!(vp>0)){ toast('Informe as parcelas e o valor da parcela.'); return; }
+    const ref=doc(col('dividas')); let b=writeBatch(db), k=0;
+    b.set(ref,{...base,parcelas:n,valorParcela:vp,primeiroMes:m0,diaVencimento:dia,valorTotal:round2(n*vp),criadoEm:Date.now()});
+    for(let i=0;i<n;i++){
+      const m=addMonths(m0,i), desc=`${base.nome} (${i+1}/${n})`;
+      if(lado==='devo') b.set(doc(col('despesas')),{descricao:desc,valor:vp,mes:m,contaId:base.contaId,categoriaId:base.categoriaId,pago:false,vencimento:dia,dividaId:ref.id,parcelaAtual:i+1,parcelaTotal:n});
+      else b.set(doc(col('receitas')),{descricao:desc,valor:vp,mes:m,contaId:base.contaId,recebido:false,dividaId:ref.id,parcelaAtual:i+1,parcelaTotal:n});
+      if(++k>=400){ await b.commit(); b=writeBatch(db); k=0; }
+    }
+    await b.commit(); closeModal(); toast(`Cadastrado com ${n} parcelas.`);
+  });
+}
+document.getElementById('btnNovaDivida').addEventListener('click',()=>openDividaModal(null,'devo'));
+document.getElementById('btnNovoReceber').addEventListener('click',()=>openDividaModal(null,'receber'));
 
 /* ---------- IA: padrões e análise do histórico ---------- */
 function modaDe(arr){ const m=new Map(); arr.filter(Boolean).forEach(x=>m.set(x,(m.get(x)||0)+1)); const e=[...m.entries()].sort((a,b)=>b[1]-a[1])[0]; return e?e[0]:''; }
@@ -2574,7 +2687,7 @@ async function autoClassificar(base,valor){
 let vencLista=[];
 function irPara(t){ const b=document.querySelector(`nav.tabs button[data-tab="${t}"]`); if(b) b.click(); }
 function abrirMais(){
-  openModal(`<div class="modal-head"><h3>Mais</h3><button class="btn btn-icon" id="mClose">${svgIcon('x')}</button></div>`+[['dashboards','📊','Dashboard','Gráficos e indicadores'],['contas','🏦','Contas e metas','Saldos, transferências'],['config','⚙️','Configurações','Categorias, IA, backup']].map(([t,i,n,d])=>`<button class="mais-it" data-go="${t}"><span>${i}</span><b>${n}</b><small>${d}</small></button>`).join(''));
+  openModal(`<div class="modal-head"><h3>Mais</h3><button class="btn btn-icon" id="mClose">${svgIcon('x')}</button></div>`+[['dashboards','📊','Dashboard','Gráficos e indicadores'],['contas','🏦','Contas e dívidas','Saldos, metas, dívidas, a receber'],['config','⚙️','Configurações','Categorias, IA, backup']].map(([t,i,n,d])=>`<button class="mais-it" data-go="${t}"><span>${i}</span><b>${n}</b><small>${d}</small></button>`).join(''));
   document.getElementById('mClose').addEventListener('click',closeModal);
   modalBox.querySelectorAll('[data-go]').forEach(b=>b.addEventListener('click',()=>{ closeModal(); irPara(b.dataset.go); }));
 }
@@ -2628,7 +2741,7 @@ const PLANO_PADRAO={guardarMensal:0, guardarModo:'antes', estimarVariaveis:true,
 const cfgPlano=()=>({...PLANO_PADRAO,...(state.config?.plano||{})});
 /* Gasto do dia a dia = despesa avulsa (sem recorrência e sem parcelamento). A média por categoria
    usa os últimos N meses fechados que tiveram algum lançamento. */
-const ehDiaADia=d=>!d.recorrenciaId&&!d.parcelamentoId;
+const ehDiaADia=d=>!d.recorrenciaId&&!d.parcelamentoId&&!d.dividaId&&!d.dividaPagamentoId;
 function mediasDiaADia(){
   const c=cfgPlano(), hoje=todayKey(), ho=monthOrder(hoje), n=Math.max(1,Number(c.mesesMedia)||3);
   const janela=Array.from({length:n},(_,i)=>addMonths(hoje,-(i+1)));
@@ -2669,8 +2782,11 @@ function calcPlano(){
   const abertas=state.despesas.filter(x=>!x.pago);
   const cartaoAtual=S(abertas,x=>x.cartaoId&&monthOrder(x.mes)<=ho);
   const cartaoFut=S(abertas,x=>x.cartaoId&&monthOrder(x.mes)>ho&&!x.recorrenciaId);
-  const parcSemCartao=S(abertas,x=>!x.cartaoId&&x.parcelamentoId);
-  const dividaItens=abertas.filter(x=>(x.cartaoId&&(monthOrder(x.mes)<=ho||!x.recorrenciaId))||(!x.cartaoId&&x.parcelamentoId));
+  const parcSemCartao=S(abertas,x=>!x.cartaoId&&x.parcelamentoId&&!x.dividaId);
+  // dívidas e empréstimos cadastrados: parcelas em aberto + saldo das que não têm parcelas
+  const semParc=lado=>state.dividas.filter(v=>v.lado===lado&&!(Number(v.parcelas)>0)).reduce((s,v)=>s+Number(v.valorTotal||0),0);
+  const emprestimos=S(abertas,x=>x.dividaId&&!x.cartaoId)+semParc('devo');
+  const dividaItens=abertas.filter(x=>(x.cartaoId&&(monthOrder(x.mes)<=ho||!x.recorrenciaId))||(!x.cartaoId&&(x.parcelamentoId||x.dividaId)));
   const quita=dividaItens.reduce((m,x)=>!m||monthOrder(x.mes)>monthOrder(m)?x.mes:m,null);
   // a receber nos próximos meses
   const rec=(a,b)=>S(state.receitas,r=>!receitaRecebida(r)&&monthOrder(r.mes)>=ho+a&&monthOrder(r.mes)<=ho+b);
@@ -2680,18 +2796,18 @@ function calcPlano(){
   for(let i=0;i<12;i++){ const m=addMonths(hoje,i); acc+=netPrev(x=>x===m)-diaADiaRestante(m,md).total; proj.push({m,saldo:acc}); }
   const menor=proj.reduce((a,b)=>b.saldo<a.saldo?b:a,proj[0]), negativo=proj.find(x=>x.saldo<0);
   return {hoje,saldo,saldoTotal,saldoReserva,aReceberMes,aPagarMes,podeGastar,cfg,md,diaMes,guardar:{meta,guardadoMes,falta:faltaGuardar,separar},dias,ult,porDia:Math.max(0,podeGastar)/dias,
-    divida:{total:cartaoAtual+cartaoFut+parcSemCartao,cartaoAtual,cartaoFut,parcSemCartao,quita},
-    receber:{mes:aReceberMes,prox3:rec(1,3),prox12:rec(1,12)},menor,negativo};
+    divida:{total:cartaoAtual+cartaoFut+parcSemCartao+emprestimos,cartaoAtual,cartaoFut,parcSemCartao,emprestimos,semPrazo:semParc('devo'),quita},
+    receber:{mes:aReceberMes,prox3:rec(1,3),prox12:rec(1,12),pessoas:semParc('receber')},menor,negativo};
 }
 function planoTilesHtml(p){
   const L=(a,b,c)=>`<div class="pl-l"><span>${a}</span><b class="mono"${c?` style="color:${c}"`:''}>${b}</b></div>`;
   const D=p.divida;
   return `<div class="plano-grid">
     <div class="pl-t" style="--c:var(--violet)"><small>Dívidas</small><strong class="mono">${fmt(D.total)}</strong>
-      ${L('Cartões, fatura atual',fmt(D.cartaoAtual))}${L('Cartões, próximas faturas',fmt(D.cartaoFut))}${D.parcSemCartao?L('Parcelados fora do cartão',fmt(D.parcSemCartao)):''}
-      <p>${D.total?`Quita tudo em ${monthLabel(D.quita)}`:'Nenhuma dívida lançada'}</p></div>
-    <div class="pl-t" style="--c:var(--emerald)"><small>A receber</small><strong class="mono">${fmt(p.receber.mes+p.receber.prox12)}</strong>
-      ${L('Até o fim deste mês',fmt(p.receber.mes))}${L('Próximos 3 meses',fmt(p.receber.prox3))}${L('Próximos 12 meses',fmt(p.receber.prox12))}<p>Receitas previstas e ainda não recebidas</p></div>
+      ${L('Cartões, fatura atual',fmt(D.cartaoAtual))}${L('Cartões, próximas faturas',fmt(D.cartaoFut))}${D.parcSemCartao?L('Parcelados fora do cartão',fmt(D.parcSemCartao)):''}${D.emprestimos?L('Empréstimos e outras dívidas',fmt(D.emprestimos)):''}
+      <p>${D.total?(D.quita?`Parcelas terminam em ${monthLabel(D.quita)}`:'')+(D.semPrazo?`${D.quita?' • ':''}${fmt(D.semPrazo)} sem prazo definido`:''):'Nenhuma dívida lançada'}${D.emprestimos?'':' Empréstimos e financiamentos: cadastre em Contas.'}</p></div>
+    <div class="pl-t" style="--c:var(--emerald)"><small>A receber</small><strong class="mono">${fmt(p.receber.mes+p.receber.prox12+p.receber.pessoas)}</strong>
+      ${L('Até o fim deste mês',fmt(p.receber.mes))}${L('Próximos 3 meses',fmt(p.receber.prox3))}${L('Próximos 12 meses',fmt(p.receber.prox12))}${p.receber.pessoas?L('Te devem, sem data',fmt(p.receber.pessoas)):''}<p>Receitas previstas e ainda não recebidas</p></div>
     <div class="pl-t" style="--c:${p.menor.saldo<0?'var(--rose)':'var(--blue)'}"><small>Menor saldo previsto</small><strong class="mono">${fmt(p.menor.saldo)}</strong>
       <p>${p.negativo?`⚠️ O saldo fica negativo no fim de ${monthLabel(p.negativo.m)}. Reveja gastos ou antecipe receitas.`:`No fim de ${monthLabel(p.menor.m)}, contando os próximos 12 meses`}</p></div>
     ${guardarTileHtml(p,L)}
